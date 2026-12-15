@@ -37,6 +37,7 @@ export const FINANCE_OPS = [
   'document.import',
   'model.dcf',
   'model.comps',
+  'model.backtest',
   'portfolio.snapshot',
   'graph.plan',
   'graph.get',
@@ -143,6 +144,10 @@ async function dispatch(finance: FinanceService, request: FinanceRequest): Promi
     case 'model.comps': {
       const result = await finance.comps(input(request) as unknown as CompsInput)
       return { ok: true, revision: result.revision, result: toJson(result) }
+    }
+    case 'model.backtest': {
+      const result = await finance.backtest(input(request))
+      return { ok: true, revision: result.revision, result: toJson(result.result) }
     }
     case 'portfolio.snapshot': {
       const result = await finance.portfolio(input(request) as unknown as PortfolioInput)

@@ -69,9 +69,16 @@ export function registerFinanceTools(ctx: Context, finance: FinanceService): voi
   )
   register(
     'finance_model',
-    'Run deterministic local DCF, comparable-company, or point-in-time portfolio calculations and persist one atomic graph revision. Not investment advice or trading.',
-    ['dcf', 'comps', 'portfolio'],
-    args => ({ op: args.action === 'dcf' ? 'model.dcf' : args.action === 'comps' ? 'model.comps' : 'portfolio.snapshot', input: args.input }),
+    'Persist DCF, comparable-company or point-in-time portfolio calculations, or run a read-only single-instrument backtest. Backtest input requires instrumentId, currency, asOf, initialCash, feeBps, slippageBps, strategy (buy-and-hold or momentum), priceBasis (raw-with-events), bars [{at,availableAt,close,splitRatio,dividend,delisted}]. See docs/guides/backtest.md. No orders.',
+    ['dcf', 'comps', 'portfolio', 'backtest'],
+    args => {
+      switch (args.action) {
+        case 'dcf': return { op: 'model.dcf', input: args.input }
+        case 'comps': return { op: 'model.comps', input: args.input }
+        case 'backtest': return { op: 'model.backtest', input: args.input }
+        default: return { op: 'portfolio.snapshot', input: args.input }
+      }
+    },
   )
   register(
     'finance_graph',

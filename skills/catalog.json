@@ -662,7 +662,7 @@
       "name": "portfolio-allocation",
       "path": "portfolio-allocation/SKILL.md",
       "kind": "core",
-      "description": "Use for portfolio snapshot, allocation exposure and valuation scenario research. Uses finance_market_data, finance_model portfolio/dcf/comps and research_graph_*; never places orders or fabricates unsupported backtests.",
+      "description": "Use for portfolio snapshot, allocation exposure and valuation scenario research. Uses finance_market_data, finance_model portfolio/dcf/comps/backtest and research_graph_*; never places orders or fabricates unsupported backtests.",
       "externalDependencies": [
         "公开金融数据 provider（由宿主只读 finance_* 实际配置）",
         "finance_model（宿主确定性计算工具）"

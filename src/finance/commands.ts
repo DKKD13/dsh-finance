@@ -26,7 +26,7 @@ const USAGE = [
   '  source-ingest <JSON>         Preview or atomically ingest normalized SourceItems',
   '  clip-import|document-import <JSON>  Import a Clipper bundle or byte-only documents',
   '  compile-prepare|compile-status <JSON>  Read compilation candidates or artifacts; never invokes an LLM',
-  '  ingest|dcf|comps|portfolio|plan|import <JSON>',
+  '  ingest|dcf|comps|backtest|portfolio|plan|import <JSON>',
   '  record-prediction|record-issue|resolve|record-briefing <JSON>',
   '',
   'JSON input uses the same dispatcher as finance_* tools. No command places trades.',
@@ -195,6 +195,7 @@ function humanRequest(input: string): FinanceRequest | { error: string; unknownS
     case 'ingest': return { op: 'market.ingest', input: jsonInput(tail) }
     case 'dcf': return { op: 'model.dcf', input: jsonInput(tail) }
     case 'comps': return { op: 'model.comps', input: jsonInput(tail) }
+    case 'backtest': return { op: 'model.backtest', input: jsonInput(tail) }
     case 'portfolio': return { op: 'portfolio.snapshot', input: jsonInput(tail) }
     case 'plan': return { op: 'graph.plan', input: jsonInput(tail) }
     case 'import': return { op: 'graph.import_artifact', input: jsonInput(tail) }

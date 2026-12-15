@@ -258,7 +258,8 @@ describe('/finance guide', () => {
   })
 
   it('keeps the JSON dispatcher at 24 ops: guide is human-only and cannot be invoked as an op', async () => {
-    expect(FINANCE_OPS).toHaveLength(28)
+    expect(FINANCE_OPS).toHaveLength(29)
+    expect(FINANCE_OPS).toContain('model.backtest')
     expect(FINANCE_OPS).toEqual(expect.arrayContaining(['fund.state', 'fund.configure', 'fund.researcher', 'fund.advance']))
     expect((FINANCE_OPS as readonly string[])).not.toContain('guide')
     const response = await executeFinanceRequest({} as unknown as FinanceService, { op: 'guide' } as unknown as FinanceRequest)

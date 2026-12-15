@@ -40,6 +40,8 @@ export { FinanceWorkbenchRemote } from './finance/remote.ts'
 export { FINANCE_OPS, executeFinanceRequest, parseFinanceRequestJson } from './finance/protocol.ts'
 export type { FinanceRequest, FinanceResponse, FinanceOp } from './finance/protocol.ts'
 export { calculateDcf, calculateComps } from './finance/models.ts'
+export { calculateBacktest } from './finance/backtest.ts'
+export type { BacktestInput } from './finance/backtest.ts'
 export { calculatePortfolio } from './finance/portfolio.ts'
 export { FUND_AVATAR_KEYS, FUND_RESEARCHER_ROLES } from './finance/virtual-fund.ts'
 export type {

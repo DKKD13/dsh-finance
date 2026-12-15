@@ -120,9 +120,10 @@ function reviewPlan(): GraphPlan {
 }
 
 describe('hypothesis review host contract', () => {
-  it('uses the existing 24 ops to persist one isolated review without overwriting the hypothesis or inventing a version', async () => {
+  it('uses the existing graph operations to persist one isolated review without overwriting the hypothesis or inventing a version', async () => {
     const { finance, graph } = await setup()
-    expect(FINANCE_OPS).toHaveLength(28)
+    expect(FINANCE_OPS).toHaveLength(29)
+    expect(FINANCE_OPS).toContain('model.backtest')
     expect(FINANCE_OPS).toEqual(expect.arrayContaining(['fund.state', 'fund.configure', 'fund.researcher', 'fund.advance']))
     expect(FINANCE_OPS).not.toContain('review.status')
 
