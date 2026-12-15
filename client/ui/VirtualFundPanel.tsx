@@ -31,12 +31,22 @@ function avatar(node: GraphNode, index: number) {
   return FUND_AVATARS[key] ?? Object.values(FUND_AVATARS)[1 + index % 6]!
 }
 
-type CoverageState = 'checking' | 'scheduled' | 'missing' | 'unknown'
+type CoverageState = 'checking' | 'scheduled' | 'paused' | 'ended' | 'missing' | 'unknown' | 'pausing' | 'unconfirmed' | 'unsupported'
+const coverageKey = (node: GraphNode) => JSON.stringify([node.id, node.metadata.sessionId, node.metadata.scheduleId])
 
-export function VirtualFundPanel({ locale, nodes = [], readState, readSchedules, onResearch, portfolioContent, initialView = 'office' }: {
+function coverageState(result: ScheduleListResult, scheduleId: string): CoverageState {
+  if (!result.ok) return 'unknown'
+  const record = result.value.find(task => task.id === scheduleId)
+  if (!record) return 'missing'
+  if (record.status === 'paused' || record.status === 'ended') return record.status
+  return record.status === 'active' || record.status === undefined ? 'scheduled' : 'unknown'
+}
+
+export function VirtualFundPanel({ locale, nodes = [], readState, readSchedules, pauseSchedule, onResearch, portfolioContent, initialView = 'office' }: {
   readonly locale: string; readonly nodes?: readonly GraphNode[]
   readonly readState?: ((fundId?: string, knownRevision?: number) => Promise<GraphResponse>) | undefined
-  readonly readSchedules?: ((sessionId: string) => Promise<ScheduleListResult>) | undefined
+  readonly readSchedules?: ((sessionId: string, scheduleId: string) => Promise<ScheduleListResult>) | undefined
+  readonly pauseSchedule?: ((sessionId: string, scheduleId: string) => Promise<ScheduleListResult>) | undefined
   readonly onResearch?: ((question: string, sessionId?: string) => void) | undefined
   readonly portfolioContent?: ReactNode; readonly initialView?: View
 }) {
@@ -55,6 +65,8 @@ export function VirtualFundPanel({ locale, nodes = [], readState, readSchedules,
   const [refresh, setRefresh] = useState(0)
   const revision = useRef<number | undefined>(undefined)
   const [coverageStatus, setCoverage] = useState<Record<string, CoverageState>>({})
+  const pauseInFlight = useRef(new Set<string>())
+  const checks = useRef(new Map<string, symbol>())
   const trigger = useRef<HTMLElement | null>(null)
   const close = useRef<HTMLButtonElement>(null)
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
@@ -103,12 +115,17 @@ export function VirtualFundPanel({ locale, nodes = [], readState, readSchedules,
         const scheduleId = string(node.metadata.scheduleId)
         const sessionId = string(node.metadata.sessionId)
         if (node.metadata.enabled !== true || !scheduleId) continue
-        if (!sessionId) { if (alive) setCoverage(current => ({ ...current, [node.id]: 'unknown' })); continue }
-        if (alive) setCoverage(current => ({ ...current, [node.id]: 'checking' }))
-        const result = await readSchedules(sessionId)
+        const key = coverageKey(node)
+        if (!alive || pauseInFlight.current.has(key)) continue
+        if (!sessionId) { setCoverage(current => ({ ...current, [key]: 'unknown' })); continue }
+        const token = Symbol()
+        checks.current.set(key, token)
+        setCoverage(current => ({ ...current, [key]: 'checking' }))
+        const result = await readSchedules(sessionId, scheduleId)
         if (!alive) return
-        const status = result.ok ? result.value.some(task => task.id === scheduleId) ? 'scheduled' : 'missing' : 'unknown'
-        setCoverage(current => ({ ...current, [node.id]: status }))
+        if (checks.current.get(key) !== token) continue
+        const status = coverageState(result, scheduleId)
+        setCoverage(current => ({ ...current, [key]: status }))
       }
     }
     void verify()
@@ -116,14 +133,39 @@ export function VirtualFundPanel({ locale, nodes = [], readState, readSchedules,
     return () => { alive = false; clearInterval(timer) }
   }, [data.researchers, readSchedules, refresh])
   const stateOf = (node: GraphNode) => {
-    if (node.metadata.enabled !== true) return text('未开启覆盖', 'Coverage paused')
+    if (node.metadata.enabled !== true) return text('未开启覆盖', 'Coverage disabled')
     if (!string(node.metadata.scheduleId)) return text('等待设置计划', 'Schedule pending')
     if (!readSchedules) return text('计划状态未核实', 'Schedule unverified')
-    const status = coverageStatus[node.id]
+    const status = coverageStatus[coverageKey(node)]
+    if (status === 'paused') return text('覆盖已暂停', 'Coverage paused')
+    if (status === 'ended') return text('计划已结束', 'Schedule ended')
+    if (status === 'pausing') return text('正在确认暂停结果', 'Verifying pause')
+    if (status === 'unsupported') return text('宿主不支持直接暂停，请在计划管理中核对。', 'This host cannot pause directly. Check the schedule manager.')
+    if (status === 'unconfirmed') return text('暂停未确认，请核对宿主计划状态。', 'Pause unconfirmed. Check the host schedule.')
     return status === 'scheduled' ? text('已设覆盖计划', 'Coverage scheduled')
       : status === 'missing' ? text('计划已失效', 'Schedule missing')
         : status === 'checking' ? text('正在核对计划', 'Checking schedule')
           : text('计划状态未核实', 'Schedule unverified')
+  }
+  const pause = async (node: GraphNode) => {
+    const key = coverageKey(node)
+    const sessionId = string(node.metadata.sessionId)
+    const scheduleId = string(node.metadata.scheduleId)
+    if (!pauseSchedule || !sessionId || !scheduleId || pauseInFlight.current.has(key)) return
+    if (!window.confirm(text(`暂停 ${node.title} 的覆盖计划 ${scheduleId}？已启动的研究可能继续运行。`, `Pause ${node.title} coverage (${scheduleId})? Running work may continue.`))) return
+    checks.current.delete(key)
+    pauseInFlight.current.add(key)
+    setCoverage(current => ({ ...current, [key]: 'pausing' }))
+    try {
+      const result = await pauseSchedule(sessionId, scheduleId)
+      const status = result.ok && coverageState(result, scheduleId) === 'paused' ? 'paused'
+        : !result.ok && result.error.code === 'PAUSE_UNAVAILABLE' ? 'unsupported' : 'unconfirmed'
+      setCoverage(current => ({ ...current, [key]: status }))
+    } catch {
+      setCoverage(current => ({ ...current, [key]: 'unconfirmed' }))
+    } finally {
+      pauseInFlight.current.delete(key)
+    }
   }
   const setup = () => onResearch?.(text('我想创建一支虚拟基金和投研团队。请先简洁地询问基金名称、初始资金、基础币种（ISO 三字母代码）、起始日期，以及我希望覆盖的公司或方向；一次只问必要的问题。说明这是独立的模拟资金账本。确认后使用 finance_virtual_fund configure 保存，创建我选择的研究工位。', 'Help me create a virtual fund and research team. Ask briefly for its name, starting capital, base currency (three-letter ISO code), start date and coverage. Ask only what is needed. This is a separate paper-fund ledger. After confirmation, persist it with finance_virtual_fund configure and create the selected research desks.'))
   const advance = () => fund && onResearch?.(`${text('查看并推进这支虚拟基金的模拟研究：', 'Review and advance this virtual fund: ')} ${JSON.stringify(fund.id)}。${text('先读取最新截面和研究记录，询问我要推进到哪个日期，严格使用当时已可用资料。用 finance_virtual_fund advance 计算纸面持仓和净值。', 'Read its latest snapshot and research. Ask which as-of date to advance to. Use only information available by then, and finance_virtual_fund advance for paper holdings and NAV.')}`)
@@ -159,12 +201,17 @@ export function VirtualFundPanel({ locale, nodes = [], readState, readSchedules,
         <div className="rg-vfund-floor"><div className="rg-vfund-fund-summary"><div className="rg-vfund-fund-identity"><img src={FUND_AVATARS.pm} alt=""/><div><span>{text('模拟资金账本', 'Paper fund ledger')}</span><h3>{fund.title}</h3><p>{latest ? text('最新截面 ', 'Latest as of ') + date(string(latest.metadata.asOf)) : text('从 ', 'Starting ') + date(string(config.startingAt))}</p></div></div><dl><div><dt>{text('组合净值', 'Portfolio value')}</dt><dd>{money(latest?.metadata.nav ?? config.initialCash)}</dd></div><div><dt>{text('现金', 'Cash')}</dt><dd>{money(latest?.metadata.cash ?? config.initialCash)}</dd></div></dl><button type="button" className="rg-vfund-text-button" onClick={discussWithManager}>{text('与基金经理讨论', 'Discuss with the manager')} ↗</button></div>
           <div className="rg-vfund-room"><div className="rg-vfund-area-title"><h4>{text('研究工位', 'Research desks')}</h4><span>{researchers.length} {text('位研究员', 'researchers')}</span></div>{researchers.length === 0 ? <div className="rg-vfund-event-empty"><p>{text('第一位研究员，想让他关注什么？', 'What should your first researcher focus on?')}</p><button type="button" className="rg-btn" onClick={createDesk}>{text('创建投研工位', 'Create research desk')}</button></div> : <div className="rg-vfund-analysts">{researchers.map((node, index) => {
             const output = events.find(n => n.metadata.researcherId === node.id)
-            return <button type="button" key={node.id} className="rg-vfund-node rg-vfund-station" data-seat={node.id} data-selected={selected === node.id || undefined} data-working={coverageStatus[node.id] === 'scheduled' || undefined} onClick={e => openSeat(node.id, e.currentTarget)} aria-label={`${text('查看', 'Inspect')} ${node.title}`}><span className="rg-vfund-monitor"><span className="rg-vfund-screen"><span className="rg-vfund-screen-bar"><i/><i/><i/><span>{text('研究终端', 'Research')}</span><small>{stateOf(node)}</small></span><span className="rg-vfund-screen-content"><span className="rg-vfund-coverage">{tickers(node).slice(0, 3).map(symbol => <span key={symbol}><AssetLogo symbol={symbol}/><strong>{symbol}</strong></span>)}</span><span className="rg-vfund-note-state">{output ? text('最近研究', 'Latest research') : string(node.metadata.researchStyle) || text('研究方向', 'Research focus')}</span><p>{output?.title ?? (string(node.metadata.task) || string(node.metadata.focus) || text('在对话中设置研究任务', 'Set a research task in conversation'))}</p></span></span></span><span className="rg-vfund-monitor-neck"/><span className="rg-vfund-monitor-base"/><span className="rg-vfund-colleague"><img src={avatar(node, index)} alt=""/><span className="rg-vfund-seat-light"/></span><span className="rg-vfund-desk"/><span className="rg-vfund-nameplate"><span><strong>{node.title}</strong><small>{string(node.metadata.focus) || text('独立研究', 'Independent research')}</small></span><span className="rg-vfund-inspect">{text('交流', 'Talk')} ↗</span></span></button>
+            return <button type="button" key={node.id} className="rg-vfund-node rg-vfund-station" data-seat={node.id} data-selected={selected === node.id || undefined} data-working={node.metadata.enabled === true && coverageStatus[coverageKey(node)] === 'scheduled' || undefined} onClick={e => openSeat(node.id, e.currentTarget)} aria-label={`${text('查看', 'Inspect')} ${node.title}`}><span className="rg-vfund-monitor"><span className="rg-vfund-screen"><span className="rg-vfund-screen-bar"><i/><i/><i/><span>{text('研究终端', 'Research')}</span><small>{stateOf(node)}</small></span><span className="rg-vfund-screen-content"><span className="rg-vfund-coverage">{tickers(node).slice(0, 3).map(symbol => <span key={symbol}><AssetLogo symbol={symbol}/><strong>{symbol}</strong></span>)}</span><span className="rg-vfund-note-state">{output ? text('最近研究', 'Latest research') : string(node.metadata.researchStyle) || text('研究方向', 'Research focus')}</span><p>{output?.title ?? (string(node.metadata.task) || string(node.metadata.focus) || text('在对话中设置研究任务', 'Set a research task in conversation'))}</p></span></span></span><span className="rg-vfund-monitor-neck"/><span className="rg-vfund-monitor-base"/><span className="rg-vfund-colleague"><img src={avatar(node, index)} alt=""/><span className="rg-vfund-seat-light"/></span><span className="rg-vfund-desk"/><span className="rg-vfund-nameplate"><span><strong>{node.title}</strong><small>{string(node.metadata.focus) || text('独立研究', 'Independent research')}</small></span><span className="rg-vfund-inspect">{text('交流', 'Talk')} ↗</span></span></button>
           })}</div>}</div>
           {coverage.length > 0 && <section className="rg-vfund-archive"><h4>{text('覆盖档案', 'Coverage archive')}</h4><div className="rg-vfund-archive-grid">{coverage.map(symbol => { const owner = researchers.find(n => tickers(n).includes(symbol))!; const count = events.filter(n => Array.isArray(n.metadata.instruments) && n.metadata.instruments.some(instrument => typeof instrument === 'string' && instrument.trim().toUpperCase() === symbol.trim().toUpperCase())).length; return <button type="button" key={symbol} onClick={e => openSeat(owner.id, e.currentTarget)}><AssetLogo symbol={symbol}/><span><strong>{symbol}</strong><small>{count ? `${count} ${text('份研究', 'reports')}` : text('等待首份研究', 'Awaiting first research')}</small></span><span aria-hidden>↗</span></button> })}</div></section>}
         </div>
         <aside className="rg-vfund-events" aria-label={text('工作动态', 'Activity feed')}><header><h3>{text('工作动态', 'Activity feed')}</h3><span>{events.length}</span></header>{events.length === 0 ? <div className="rg-vfund-event-empty"><p>{text('研究员的发现、基金决策与复盘会持续汇集在这里。', 'Findings, fund decisions and reviews collect here as the team works.')}</p></div> : <ol>{events.map(event => <li key={event.id}><button type="button" onClick={() => onResearch?.(`${text('继续讨论这份基金研究，读取原文与引用后回答我的问题：', 'Continue this fund research. Read the original and citations before answering: ')} ${JSON.stringify(event.id)}，fundId=${JSON.stringify(fund.id)}`, string(event.metadata.sessionId) || undefined)}><time>{date(new Date(event.createdAt).toISOString())}</time><span><span className="rg-vfund-event-label">{researchers.find(n => n.id === event.metadata.researcherId)?.title ?? text('基金研究', 'Fund research')}</span><span className="rg-vfund-event-text">{event.title}</span></span></button></li>)}</ol>}</aside>
-        {activeSeat && <aside className="rg-vfund-drawer" role="dialog" aria-modal="false" aria-label={`${text('研究员', 'Researcher')} · ${activeSeat.title}`}><header><img className="rg-vfund-drawer-portrait" src={avatar(activeSeat, researchers.indexOf(activeSeat))} alt=""/><div><h3>{activeSeat.title}</h3><p>{stateOf(activeSeat)}</p></div><button type="button" ref={close} className="rg-btn" onClick={closeSeat} aria-label={text('关闭席位详情', 'Close seat details')}>×</button></header><div className="rg-vfund-drawer-body"><div className="rg-vfund-drawer-actions"><button type="button" className="rg-btn" data-primary onClick={() => talk(activeSeat)}>{text('和 TA 对话', 'Talk to researcher')} ↗</button><button type="button" className="rg-btn" onClick={() => talk(activeSeat, true)}>{text('调整设定', 'Edit profile')}</button></div><section><h4>{text('研究设定', 'Research profile')}</h4>{[['研究风格', 'Research style', activeSeat.metadata.researchStyle], ['关注方向', 'Focus', activeSeat.metadata.focus], ['研究任务', 'Research task', activeSeat.metadata.task]].map(([cn, en, value]) => <dl key={cn as string}><dt>{text(cn as string, en as string)}</dt><dd>{string(value as JsonValue) || '—'}</dd></dl>)}<div className="rg-vfund-drawer-symbols">{tickers(activeSeat).map(symbol => <span key={symbol}><AssetLogo symbol={symbol}/>{symbol}</span>)}</div></section><section><h4>{text('职责', 'Responsibilities')}</h4><p>{text('跟踪覆盖标的，引用原始材料，记录判断、反证与研究变化。模拟持仓与净值统一交由基金账本计算。', 'Follow covered companies, cite original materials, and record judgments, counterevidence and changes. The fund ledger calculates paper holdings and NAV.')}</p></section><section><h4>{text('持续覆盖', 'Recurring coverage')}</h4><p>{stateOf(activeSeat)}</p><button type="button" className="rg-vfund-text-button" onClick={() => talk(activeSeat, true)}>{activeSeat.metadata.enabled === true ? text('管理覆盖计划', 'Manage coverage schedule') : text('设置覆盖计划', 'Set coverage schedule')} ↗</button></section><section><h4>{text('最新研究', 'Latest research')}</h4>{events.filter(n => n.metadata.researcherId === activeSeat.id).slice(0, 2).map(n => <div className="rg-vfund-output" key={n.id}><strong>{n.title}</strong><MarkdownText text={protectReportCurrency(n.content)} labels={{ code: { copyLabel: text('复制', 'Copy'), copiedLabel: text('已复制', 'Copied'), toolbarLabels: { codeLabel: text('代码', 'Code'), wrapLabel: text('换行', 'Wrap'), unwrapLabel: text('取消换行', 'Unwrap') } }, footnotes: text('注释', 'Footnotes') }} omitHtml/></div>)}{!events.some(n => n.metadata.researcherId === activeSeat.id) && <p>{text('还没有保存研究。和 TA 聊聊，从一个问题开始。', 'No saved research yet. Start with a question.')}</p>}</section></div></aside>}
+        {activeSeat && <aside className="rg-vfund-drawer" role="dialog" aria-modal="false" aria-label={`${text('研究员', 'Researcher')} · ${activeSeat.title}`}><header><img className="rg-vfund-drawer-portrait" src={avatar(activeSeat, researchers.indexOf(activeSeat))} alt=""/><div><h3>{activeSeat.title}</h3><p>{stateOf(activeSeat)}</p></div><button type="button" ref={close} className="rg-btn" onClick={closeSeat} aria-label={text('关闭席位详情', 'Close seat details')}>×</button></header><div className="rg-vfund-drawer-body"><div className="rg-vfund-drawer-actions"><button type="button" className="rg-btn" data-primary onClick={() => talk(activeSeat)}>{text('和 TA 对话', 'Talk to researcher')} ↗</button><button type="button" className="rg-btn" onClick={() => talk(activeSeat, true)}>{text('调整设定', 'Edit profile')}</button></div><section><h4>{text('研究设定', 'Research profile')}</h4>{[['研究风格', 'Research style', activeSeat.metadata.researchStyle], ['关注方向', 'Focus', activeSeat.metadata.focus], ['研究任务', 'Research task', activeSeat.metadata.task]].map(([cn, en, value]) => <dl key={cn as string}><dt>{text(cn as string, en as string)}</dt><dd>{string(value as JsonValue) || '—'}</dd></dl>)}<div className="rg-vfund-drawer-symbols">{tickers(activeSeat).map(symbol => <span key={symbol}><AssetLogo symbol={symbol}/>{symbol}</span>)}</div></section><section><h4>{text('职责', 'Responsibilities')}</h4><p>{text('跟踪覆盖标的，引用原始材料，记录判断、反证与研究变化。模拟持仓与净值统一交由基金账本计算。', 'Follow covered companies, cite original materials, and record judgments, counterevidence and changes. The fund ledger calculates paper holdings and NAV.')}</p></section><section>
+          <h4>{text('持续覆盖', 'Recurring coverage')}</h4>
+          <p role="status">{stateOf(activeSeat)}</p>
+          {pauseSchedule && activeSeat.metadata.enabled === true && coverageStatus[coverageKey(activeSeat)] === 'scheduled' &&
+            <button type="button" className="rg-btn" onClick={() => pause(activeSeat)}>{text('暂停覆盖', 'Pause coverage')}</button>}
+          <button type="button" className="rg-vfund-text-button" onClick={() => talk(activeSeat, true)}>{activeSeat.metadata.enabled === true ? text('管理覆盖计划', 'Manage coverage schedule') : text('设置覆盖计划', 'Set coverage schedule')} ↗</button></section><section><h4>{text('最新研究', 'Latest research')}</h4>{events.filter(n => n.metadata.researcherId === activeSeat.id).slice(0, 2).map(n => <div className="rg-vfund-output" key={n.id}><strong>{n.title}</strong><MarkdownText text={protectReportCurrency(n.content)} labels={{ code: { copyLabel: text('复制', 'Copy'), copiedLabel: text('已复制', 'Copied'), toolbarLabels: { codeLabel: text('代码', 'Code'), wrapLabel: text('换行', 'Wrap'), unwrapLabel: text('取消换行', 'Unwrap') } }, footnotes: text('注释', 'Footnotes') }} omitHtml/></div>)}{!events.some(n => n.metadata.researcherId === activeSeat.id) && <p>{text('还没有保存研究。和 TA 聊聊，从一个问题开始。', 'No saved research yet. Start with a question.')}</p>}</section></div></aside>}
       </div>}
     </div>
   </section>

@@ -103,6 +103,14 @@ describe('local stock price alert saves', () => {
     return { save, render, setItem, randomUUID, stored: () => stored, alerts: () => JSON.parse(stored) as { id: string; note: string }[] }
   }
 
+  it('marks the saved reminder list as foreground only', () => {
+    const test = rig()
+    test.save()
+    const button = test.render().find(node => node.props.className === 'rg-stock-alert-trigger')!
+    ;(button.props.onClick as () => void)()
+    expect(test.render().some(node => node.type === 'h4' && node.props.children === 'Saved local reminders · Foreground only')).toBe(true)
+  })
+
   it.each(['350', '350.00'])('saves an exact numeric duplicate twice as one reminder and one notification, reusing its id (%s)', value => {
     const test = rig()
     test.save()

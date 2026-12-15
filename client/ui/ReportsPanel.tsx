@@ -9,7 +9,7 @@ import type { ResearchMode, ResearchRequest } from '../research.ts'
 import type { ResearchStore } from '../research-store.ts'
 import type { Translate } from '../store.ts'
 import { Field, FinanceEmpty, Provenance, RawJson } from './FinanceCommon.tsx'
-import { ResearchGraphBoundary, useResearch } from './ResearchCommon.tsx'
+import { EvidenceNotice, ResearchGraphBoundary, useResearch } from './ResearchCommon.tsx'
 import { hostNavigator } from '../host-nav.ts'
 import type { ConversationAccess, ConversationSeed } from './ConversationDialog.tsx'
 
@@ -228,7 +228,7 @@ export function ReportsPanel({ research, t, nodes, edges, graphPhase, graphError
         {active === undefined ? <div className="rg-state"><p>{text('完成研究后，报告正文会显示在这里。', 'Completed report content will appear here.')}</p></div> : <>
           <header className="rg-report-reader-head rg-report-history-reader-head"><button type="button" className="rg-btn rg-report-back" onClick={() => { restoreFocus.current = true; setDrill(false) }}>{t('finance.library.back')}</button><div><div className="rg-report-history-detail-meta"><span>{t(`reports.origin.${reportOrigin(active)}`)}</span>{activeCompany !== undefined && <span>{activeCompany}</span>}{activeSymbol !== undefined && <span>{activeSymbol}</span>}{activeMode !== undefined && <span>{activeMode === 'ticker' ? text('公司研究', 'Company') : activeMode === 'question' ? text('问题研究', 'Question') : text('深入研究', 'Deep research')}</span>}</div><h3 ref={detailTitle} tabIndex={-1}>{active.title}</h3>{formatReportDate(active.updatedAt, locale).length > 0 && <time dateTime={new Date(active.updatedAt).toISOString()}>{formatReportDate(active.updatedAt, locale)}</time>}</div><div className="rg-report-history-actions">{artifactPath !== undefined && <button type="button" className="rg-btn" title={artifactPath} onClick={openVisualArtifact}>{text('打开可视化', 'Open visual')}</button>}{artifactUnsupported && <button type="button" className="rg-btn" disabled>{text('可视化产物（历史路径，当前不可定位）', 'Visual artifact (legacy path, not locatable)')}</button>}{activeSessionId !== undefined && <button type="button" className="rg-btn" data-primary onClick={() => { void openConversation(activeSessionId) }}>{text('打开原对话', 'Open original conversation')}</button>}{conversations && onResearch && <button type="button" className="rg-btn" onClick={() => { onResearch({ mode: 'deep', baseReportId: active.id }) }}>{text('继续研究', 'Continue research')}</button>}<button type="button" className="rg-btn" onClick={() => { onOpenGraph(active.id) }}>{t('finance.library.openGraph')}</button></div></header>
           <div className="rg-report-reading-layout">
-            <div className="rg-report-markdown"><MarkdownText text={protectReportCurrency(active.content)} labels={labels} omitHtml /></div>
+            <div className="rg-report-markdown"><EvidenceNotice zh={zh} /><MarkdownText text={protectReportCurrency(active.content)} labels={labels} omitHtml /></div>
             <aside className="rg-report-outline" aria-label={t('reports.outline')}>
               <h4>{t('reports.outline')}</h4>
               {outline.length === 0 ? <p>{t('reports.noOutline')}</p> : <ol>{outline.map((heading, index) => <li key={`${heading.text}-${index}`} data-level={heading.level}>{heading.text}</li>)}</ol>}

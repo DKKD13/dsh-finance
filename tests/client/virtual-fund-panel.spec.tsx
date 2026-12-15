@@ -106,6 +106,44 @@ describe('VirtualFundPanel readState path', () => {
     }
   })
 
+  it('asks for confirmation and displays a paused host record with no running light', async () => {
+    vi.useFakeTimers()
+    try {
+      const fund = fundNode('portfolio:fund:usd', 'USD Fund', 'USD')
+      const researcher: GraphNode = {
+        id: 'session:analyst', kind: 'session', title: 'AAPL Analyst', content: '',
+        metadata: { type: 'fund-researcher', fundId: fund.id, enabled: true, scheduleId: 'task', sessionId: 'original' },
+        createdAt: 1, updatedAt: 1,
+      }
+      const task = { id: 'task', kind: 'daily', scheduledAt: '2026-01-01T00:00:00Z', title: 'AAPL coverage' }
+      const readSchedules = vi.fn().mockResolvedValue({ ok: true, value: [{ ...task, status: 'active' }] })
+      const pauseSchedule = vi.fn().mockResolvedValue({ ok: true, value: [{ ...task, status: 'paused' }] })
+      const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+      vi.stubGlobal('window', { confirm })
+      const render = () => {
+        hooks.cursor = 0
+        captured.effects = []
+        return walk(VirtualFundPanel({ locale: 'en', nodes: [fund, researcher], readSchedules, pauseSchedule }))
+      }
+      render()
+      captured.effects.forEach(effect => effect())
+      await Promise.resolve()
+      const seat = render().find(node => node.props['data-seat'] === researcher.id)!
+      expect(seat.props['data-working']).toBe(true)
+      seat.props.onClick({ currentTarget: {} })
+      const pause = render().find(node => node.props.children === 'Pause coverage')!
+      expect(pause).toBeDefined()
+      await pause.props.onClick()
+      expect(pauseSchedule).not.toHaveBeenCalled()
+      await pause.props.onClick()
+      expect(pauseSchedule).toHaveBeenCalledWith('original', 'task')
+      expect(render().some(node => node.props.children === 'Coverage paused')).toBe(true)
+      expect(render().find(node => node.props['data-seat'] === researcher.id)?.props['data-working']).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('retains records when an unchanged poll omits their payload', async () => {
     vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined })
     const calls: (number | undefined)[] = []

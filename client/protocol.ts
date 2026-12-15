@@ -37,9 +37,19 @@ export interface ScheduleRecordLike {
   readonly title: string
   readonly kind: string
   readonly scheduledAt: string
+  readonly status?: 'active' | 'paused' | 'ended'
+  readonly updatedAt?: string
+  readonly target?: { readonly kind: string; readonly sessionId?: string }
 }
 
 export interface ScheduleRemoteLike {
+  view?(request: { readonly id: string }): Promise<RemoteResultLike<ScheduleRecordLike | { readonly id: string; readonly code: string }>>
+  edit?(request: {
+    readonly id: string
+    readonly action: 'update'
+    readonly patch: { readonly active: false }
+    readonly expectedUpdatedAt: string | null
+  }): Promise<RemoteResultLike<ScheduleRecordLike | { readonly id: string; readonly code: string }>>
   list(request: { readonly sessionId: string }): Promise<RemoteResultLike<readonly ScheduleRecordLike[] | { readonly code: string; readonly message: string }>>
 }
 
