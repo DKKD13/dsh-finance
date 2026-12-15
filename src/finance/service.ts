@@ -1,5 +1,5 @@
 import { Context, Service } from '@deepseek-ai/cordis'
-import { GraphError } from '../graph.ts'
+import { GraphEngine, GraphError } from '../graph.ts'
 import type { EdgeInput, GraphNode, JsonValue, NodeKind } from '../graph.ts'
 import type { GraphPlan, GraphPlanNode } from '../plan.ts'
 import type { ResearchGraphService } from '../service.ts'
@@ -62,11 +62,28 @@ function visibleBy(node: GraphNode, asOf: string): boolean {
   if (availableAt === undefined || typeof nodeAsOf !== 'string') return false
   if (availableAt.milliseconds > timestamp(asOf, 'asOf')) return false
   if (timestamp(nodeAsOf, `${node.id}.asOf`) > timestamp(asOf, 'asOf')) return false
-  if (node.kind === 'prediction') {
-    const resolutionDate = node.metadata.resolutionDate
-    return typeof resolutionDate === 'string' && timestamp(resolutionDate, `${node.id}.resolutionDate`) <= timestamp(asOf, 'asOf')
-  }
   return true
+}
+
+function isDue(node: GraphNode, asOf: string): boolean {
+  const date = node.metadata.resolutionDate
+  return typeof date === 'string' && timestamp(date, `${node.id}.resolutionDate`) <= timestamp(asOf, 'asOf')
+}
+
+/** Project before matching, scoring or inspecting references. A settlement can cite older evidence. */
+function nodeAt(node: GraphNode, asOf: string): GraphNode[] {
+  let view = node
+  if (node.kind === 'prediction') {
+    while (view.metadata.status === 'resolved' || view.metadata.status === 'error') {
+      const { resolvedAt, predictionMetadata } = view.metadata
+      if (typeof resolvedAt === 'string' && timestamp(resolvedAt, 'resolvedAt') <= timestamp(asOf, 'asOf')
+        && isDue(view, asOf) && visibleBy(view, asOf)) break
+      // Legacy settlements without a saved forecast cannot safely be reconstructed.
+      if (!predictionMetadata || typeof predictionMetadata !== 'object' || Array.isArray(predictionMetadata)) return []
+      view = { ...view, metadata: predictionMetadata, updatedAt: node.createdAt }
+    }
+  }
+  return visibleBy(view, asOf) ? [view] : []
 }
 
 function instrumentNode(input: InstrumentInput, extra: JsonObject = {}): GraphPlanNode {
@@ -370,19 +387,24 @@ export class FinanceService extends Service {
   }
 
   async search(query: string, options: { kinds?: NodeKind[] | undefined; limit?: number | undefined; asOf?: string | undefined } = {}) {
-    const hits = await this.graph.search(query, {
-      ...(options.kinds === undefined ? {} : { kinds: options.kinds }),
-      ...(options.asOf === undefined && options.limit !== undefined ? { limit: options.limit } : {}),
-    })
-    const visible = options.asOf === undefined
-      ? hits
-      : hits.filter(hit => visibleBy(hit.node, options.asOf as string)).map(hit => {
-        const availableAt = effectiveAvailableAt(hit.node)
-        return availableAt === undefined || availableAt.value === hit.node.metadata.availableAt
-          ? hit
-          : { ...hit, node: { ...hit.node, metadata: { ...hit.node.metadata, availableAt: availableAt.value } } }
+    const { asOf, kinds, limit } = options
+    const filters = { ...(kinds === undefined ? {} : { kinds }), ...(limit === undefined ? {} : { limit }) }
+    if (asOf === undefined) {
+      const hits = await this.graph.search(query, filters)
+      return { revision: await this.graph.currentRevision(), hits }
+    }
+    timestamp(asOf, 'asOf')
+    const snapshot = await this.graph.snapshot()
+    const index = new GraphEngine()
+    const visible = snapshot.nodes.filter(node => kinds === undefined || kinds.includes(node.kind))
+      .flatMap(node => nodeAt(node, asOf)).map(node => {
+        const availability = effectiveAvailableAt(node)
+        return !availability || availability.value === node.metadata.availableAt
+          ? node
+          : { ...node, metadata: { ...node.metadata, availableAt: availability.value } }
       })
-    return { revision: await this.graph.currentRevision(), hits: visible.slice(0, options.limit ?? 50) }
+    index.restore(visible, [])
+    return { revision: snapshot.revision, hits: index.search(query, filters) }
   }
 
   async stats() {
@@ -473,7 +495,7 @@ export class FinanceService extends Service {
   async due(asOf: string) {
     timestamp(asOf, 'asOf')
     const nodes = await this.graph.listNodes('prediction')
-    const predictions = nodes.filter(node => node.metadata.status === 'pending' && visibleBy(node, asOf))
+    const predictions = nodes.flatMap(node => nodeAt(node, asOf)).filter(node => node.metadata.status === 'pending' && isDue(node, asOf))
     return { revision: await this.graph.currentRevision(), asOf, predictions, count: predictions.length }
   }
 
@@ -521,9 +543,9 @@ export class FinanceService extends Service {
     timestamp(asOf, 'asOf')
     const snapshot = await this.graph.snapshot()
     const needle = query?.trim().toLowerCase()
-    const memories = snapshot.nodes.filter(node => (node.kind === 'prediction' || node.kind === 'memory')
-      && visibleBy(node, asOf)
-      && (needle === undefined || needle.length === 0 || `${node.title}\n${node.content}\n${JSON.stringify(node.metadata)}`.toLowerCase().includes(needle)))
+    const memories = snapshot.nodes.filter(node => node.kind === 'prediction' || node.kind === 'memory')
+      .flatMap(node => nodeAt(node, asOf))
+      .filter(node => needle === undefined || needle.length === 0 || `${node.title}\n${node.content}\n${JSON.stringify(node.metadata)}`.toLowerCase().includes(needle))
     return {
       revision: snapshot.revision,
       asOf,
@@ -539,8 +561,8 @@ export class FinanceService extends Service {
     const snapshot = await this.graph.snapshot()
     const kinds = input.kinds === undefined ? undefined : new Set(input.kinds)
     const needle = input.query?.trim().toLowerCase()
-    const nodes = snapshot.nodes.filter(node => visibleBy(node, input.asOf)
-      && (kinds === undefined || kinds.has(node.kind))
+    const nodes = snapshot.nodes.flatMap(node => nodeAt(node, input.asOf))
+      .filter(node => (kinds === undefined || kinds.has(node.kind))
       && (needle === undefined || needle.length === 0 || `${node.title}\n${node.content}`.toLowerCase().includes(needle)))
     const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
     const cards = nodes.map(node => {
@@ -557,9 +579,10 @@ export class FinanceService extends Service {
         runId: node.metadata.runId,
         provenance: node.metadata.provenance,
         evidence: references.flatMap(id => {
-          const source = byId.get(id)
-          if (source === undefined) return [{ id }]
-          if (!visibleBy(source, input.asOf)) return []
+          const original = byId.get(id)
+          if (original === undefined) return [{ id }]
+          const [source] = nodeAt(original, input.asOf)
+          if (!source) return []
           return [{
             id,
             title: source.title,
@@ -603,7 +626,7 @@ export class FinanceService extends Service {
 
   async evaluate(input: { asOf: string }) {
     const recalled = await this.recall(input.asOf)
-    const predictions = recalled.memories.filter((node): node is GraphNode => node.kind === 'prediction')
+    const predictions = recalled.memories.filter(node => node.kind === 'prediction' && isDue(node, input.asOf))
     const evaluations: JsonObject[] = []
     let correct = 0
     let directional = 0

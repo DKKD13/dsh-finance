@@ -19,7 +19,7 @@ const USAGE = [
   '  show <id>                     Show one node',
   '  search <query>                Search the graph',
   '  due <asOf>                    Due, unresolved predictions',
-  '  recall <asOf> [query]         Recall only predictions due by the cutoff',
+  '  recall <asOf> [query]         Recall records visible at the cutoff',
   '  prepare <asOf>                Render a deterministic local evidence briefing',
   '  evaluate <asOf>               Evaluate due predictions locally',
   '  market-fetch|source-fetch <JSON>  Fetch real public data (dryRun defaults to true)',
