@@ -105,6 +105,7 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
     const translated = t(key, asRecord(notice.params))
     return [translated === key ? message : translated]
   })
+  const contracts = positions.some(p => p.assetType === 'option' || p.assetType === 'contract')
   const fxRows = positions.map(position => asRecord(position.fx)).filter((row): row is Record<string, unknown> => row !== undefined)
   const positionLabel = (position: Record<string, unknown>) => instrumentLabels?.get(String(position.instrumentId)) || displayValue(position.instrumentTitle ?? position.instrumentId ?? position.id)
   const weightFormat = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 })
@@ -129,14 +130,14 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
       {positions.length > 0 && (
         <div className="rg-finance-table-wrap">
           <table className="rg-finance-table">
-            <thead><tr>{['instrument', 'quantity', 'price', 'currency', 'marketValue', 'baseMarketValue', 'weight', 'unrealizedPnl'].map(label => <th key={label}>{t(`finance.portfolio.columns.${label}`)}</th>)}</tr></thead>
+            <thead><tr>{['instrument', 'quantity', ...(contracts ? ['multiplier'] : []), 'price', 'currency', 'marketValue', 'baseMarketValue', 'weight', 'unrealizedPnl'].map(label => <th key={label}>{t(`finance.portfolio.columns.${label}`)}</th>)}</tr></thead>
             <tbody>{positions.map((position, index) => {
               const original = asRecord(position.original)
               const base = asRecord(position.base)
               const id = String(position.id ?? position.instrumentId ?? index)
               return <tr key={id} data-selected={selectedPosition === id || undefined}>
                 <td><button type="button" className="rg-finance-table-link" aria-pressed={selectedPosition === id} onClick={() => { setSelectedPosition(id) }}>{positionLabel(position)}</button></td>
-                <td>{formatNumber(original?.quantity)}</td><td>{formatNumber(original?.price)}</td><td>{displayValue(position.currency)}</td>
+                <td>{formatNumber(original?.quantity)}</td>{contracts && <td>{formatNumber(position.contractMultiplier)}</td>}<td>{formatNumber(original?.price)}</td><td>{displayValue(position.currency)}</td>
                 <td>{formatNumber(original?.marketValue)}</td><td>{formatNumber(base?.marketValue)}</td>
                 <td>{typeof position.weight === 'number' ? weightFormat.format(position.weight) : '—'}</td>
                 <td>{formatNumber(base?.unrealizedPnl ?? original?.unrealizedPnl)}</td>

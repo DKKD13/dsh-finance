@@ -41,3 +41,29 @@ describe('portfolio entry and saved analysis', () => {
     }
   })
 })
+
+it('connects contract valuation, allocation, classification and pairwise risk to the same snapshot', () => {
+  const series = [0.1, -0.2, 0.03].map((value, i) => {
+    const date = `2026-01-0${i + 1}`
+    return { asOf: date, availableAt: date, value }
+  })
+  const first = input.positions[0]!
+  const value = calculatePortfolio({
+    ...input, cash: 40,
+    positions: [
+      { ...first, id: 'a', quantity: 1, price: 0.4, costBasisPerUnit: 0.35, instrument: {
+        ...first.instrument, assetType: 'option', contractMultiplier: 100, sector: 'Software', themes: ['Cloud'],
+      } },
+      { ...first, id: 'b', quantity: 1, price: 20, instrument: { ...first.instrument, id: 'instrument:b' } },
+    ],
+    returnSeries: { 'instrument:a': series, 'instrument:b': series },
+    targetWeights: { 'instrument:a': 0.25, 'instrument:c': 0.1 },
+  })
+  expect(value.allocation.instruments[0]).toMatchObject({ marketValue: 40, currentWeight: 0.4, rebalanceAmount: -15 })
+  expect(value.allocation.themes[0]).toMatchObject({ name: 'Cloud', grossExposure: 40 })
+  const html = renderToStaticMarkup(<PortfolioResult value={value} t={translate(zh)}/>)
+  expect(html).toContain('期权按权利金计算')
+  for (const text of ['目标权重', '调仓差额', '-15', 'Software', 'Cloud', '持仓相关性', '共同样本', '合约乘数', 'instrument:c']) {
+    expect(html).toContain(text)
+  }
+})

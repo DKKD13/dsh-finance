@@ -32,6 +32,8 @@ export interface InstrumentInput {
   symbol?: string
   sector?: string
   themes?: string[]
+  assetType?: 'stock' | 'etf' | 'leveraged-etf' | 'option' | 'contract' | 'other'
+  contractMultiplier?: number
   currency: string
   metadata: FinanceMetadataInput
 }
@@ -124,6 +126,7 @@ export interface PortfolioInput {
   cash?: number
   maxAgeDays?: number
   targetWeights?: Record<string, number>
+  returnSeries?: Record<string, { asOf: string; availableAt: string; value: number }[]>
   concentrationLimits?: { top1Weight?: number; hhi?: number }
   fx: FxRateInput[]
   metadata: FinanceMetadataInput

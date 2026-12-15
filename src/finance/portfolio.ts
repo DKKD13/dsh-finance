@@ -1,6 +1,7 @@
 import { GraphError } from '../graph.ts'
 import { assertAvailableBy, timestamp } from './metadata.ts'
 import { portfolioAllocation } from './portfolio-allocation.ts'
+import { contractTerms, portfolioCorrelation } from './portfolio-risk.ts'
 import type { FxRateInput, PortfolioInput, PortfolioPositionInput } from './types.ts'
 
 function finite(value: number, field: string, minimum?: number): number {
@@ -67,15 +68,19 @@ function valuePosition(input: PortfolioInput, position: PortfolioPositionInput, 
   }
   const costFx = position.costFx === undefined ? fx : eligibleFx(input, currency, position.costFx)
   const leverage = position.leverage === undefined ? 1 : finite(position.leverage, 'leverage')
-  const marketValue = finite(quantity * price, 'marketValue')
-  const cost = finite(quantity * costBasisPerUnit, 'costBasis')
+  const terms = contractTerms(instrument, leverage)
+  if (terms.assetType === 'option') warnings.push({ code: 'premium', message: 'option exposure uses premium only, excluding underlying notional and delta' })
+  if (terms.assetType === 'leveraged-etf' && position.leverage === undefined) warnings.push({ code: 'leverage', message: `${id} has no leverage factor, exposure uses market value`, params: { id } })
+  const units = finite(quantity * terms.contractMultiplier, 'units')
+  const marketValue = finite(units * price, 'marketValue')
+  const cost = finite(units * costBasisPerUnit, 'costBasis')
   const baseMarketValue = finite(marketValue * fx.rate, 'base.marketValue')
   const baseCost = finite(cost * costFx.rate, 'base.costBasis')
   if (leverage === 0) throw new GraphError('INVALID_NUMBER', 'leverage cannot be zero')
   const underlyingId = position.underlyingId === undefined ? instrument.id : position.underlyingId
   if (typeof underlyingId !== 'string' || !underlyingId.trim()) throw new GraphError('INVALID_METADATA', 'underlyingId must be nonempty')
   return {
-    id, instrumentId: instrument.id, instrumentTitle: instrument.title, currency, fx, costFx, leverage, underlyingId,
+    id, instrumentId: instrument.id, instrumentTitle: instrument.title, currency, fx, costFx, leverage, underlyingId, ...terms,
     exposure: finite(baseMarketValue * leverage, 'exposure'),
     original: { quantity, price, costBasis: cost, marketValue, unrealizedPnl: marketValue - cost },
     base: { currency: input.baseCurrency, costBasis: baseCost, marketValue: baseMarketValue, unrealizedPnl: baseMarketValue - baseCost },
@@ -173,6 +178,7 @@ export function calculatePortfolio(input: PortfolioInput) {
     concentration,
     exposure: exposures(rows, total),
     allocation: portfolioAllocation(input, positions, total),
+    correlation: portfolioCorrelation(input),
     freshness: { maxAgeDays: input.maxAgeDays ?? defaultWarningDays, policy: input.maxAgeDays === undefined ? 'warn' : 'reject' },
     drawdown: null,
     drawdownReason: 'a single snapshot does not provide a NAV history',

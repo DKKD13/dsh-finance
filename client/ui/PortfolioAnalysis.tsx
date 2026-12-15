@@ -1,5 +1,5 @@
 import type { Translate } from '../store.ts'
-import { asRecord, formatAmount, formatPercent } from './FinanceCommon.tsx'
+import { asRecord, formatAmount, formatNumber, formatPercent } from './FinanceCommon.tsx'
 
 type Row = Record<string, unknown>
 function rows(value: unknown): Row[] {
@@ -23,6 +23,8 @@ export function PortfolioAnalysis({ result, instruments, t }: {
   const label = (id: unknown) => instruments?.get(String(id)) || String(id)
   const allocation = asRecord(result.allocation)
   const targets = rows(allocation?.instruments)
+  const correlation = asRecord(result.correlation)
+  const pairs = rows(correlation?.pairs)
   const currency = String(result.baseCurrency ?? '')
   return <>
     {targets.some(row => typeof row.targetWeight === 'number') && <section className="rg-finance-subsection">
@@ -43,5 +45,11 @@ export function PortfolioAnalysis({ result, instruments, t }: {
         {key === 'theme' && <p>{text('overlap')}</p>}
       </section>
     })}
+    {correlation && <section className="rg-finance-subsection">
+      <h4>{text('correlation')}</h4>
+      <p>{text(pairs.length ? 'correlationHint' : 'noCorrelation')}</p>
+      {pairs.length > 0 && <Table headers={[text('columns.instrument'), text('samples'), text('correlation')]}
+        values={pairs.map(row => [label(row.left) + ' / ' + label(row.right), formatNumber(row.samples), formatNumber(row.correlation)])}/>}
+    </section>}
   </>
 }

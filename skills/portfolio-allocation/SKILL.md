@@ -29,6 +29,8 @@ Alpha 衰减与复核周期参考 `../_investment-philosophy.md` §1，但历史
 
 调用 `finance_model` 的 `portfolio`，提交 point-in-time positions、直接 FX 快照和统一 metadata，取得权重、原币/基准币价值、未实现盈亏与 HHI 等输出，并由工具原子写入 holds/exposure_to。不要请求不存在的 BL/Kelly/backtest action。
 
+若只提供反向 FX 报价，按倒数折算。多笔持仓使用一致的 instrument 定义。现金 cash 以基准币计，未提供时说明权重不含现金。只有提供持仓成本汇率 costFx 才能计算持有期的汇兑盈亏。使用 targetWeights、sector、themes、contractMultiplier 或 returnSeries 前请核实适用性，字段和缺失处理见 `../../docs/guides/portfolio.md`。
+
 估值情景只调用 dcf/comps。WACC 等假设若模型只接受为输入，就明确标为假设而非模型推导；任何不受支持的优化或回测均不执行、不心算。
 
 ## 4. 风险约束与暴露

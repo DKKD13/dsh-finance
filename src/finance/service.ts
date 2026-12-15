@@ -81,6 +81,8 @@ function instrumentNode(input: InstrumentInput, extra: JsonObject = {}): GraphPl
       symbol: input.symbol ?? input.title,
       ...(input.sector === undefined ? {} : { sector: input.sector }),
       ...(input.themes === undefined ? {} : { themes: input.themes }),
+      ...(input.assetType === undefined ? {} : { assetType: input.assetType }),
+      ...(input.contractMultiplier === undefined ? {} : { contractMultiplier: input.contractMultiplier }),
       currency: input.currency,
       ...extra,
     },
