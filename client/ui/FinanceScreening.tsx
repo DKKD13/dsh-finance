@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { GraphNode } from '../../src/graph.ts'
+import { HistoricalSample } from './HistoricalSample.tsx'
+import type { Sample } from './HistoricalSample.tsx'
 import { discoveryDemoAssets, discoveryRecords } from './FinanceDiscovery.tsx'
 import type { DiscoveryAsset } from './FinanceDiscovery.tsx'
 
@@ -13,6 +15,9 @@ interface Props {
 }
 
 interface Stock extends DiscoveryAsset {
+  readonly id?: string
+  readonly asOf?: string | undefined
+  readonly availableAt?: string | undefined
   readonly pe: number | null
   readonly growth: number | null
   readonly lowDistance: number | null
@@ -85,7 +90,9 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
   const [selected, setSelected] = useState<string | null>(null)
   const [sort, setSort] = useState('cap')
   const [asc, setAsc] = useState(false)
-  const all = screenerRecords(nodes, demo)
+  const [sample, setSample] = useState<Sample | null>(null)
+  const historical = demo ? null : sample
+  const all: Stock[] = historical?.rows ?? screenerRecords(nodes, demo)
   const rows = all.filter(row =>
     `${row.symbol} ${row.name}`.toLowerCase().includes(query.toLowerCase())
     && (!sector || row.sector === sector)
@@ -100,7 +107,7 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
     const right = sort === 'pe' ? b.pe : sort === 'change' ? b.change : b.cap
     return left === right ? 0 : left === null ? 1 : right === null ? -1 : (asc ? 1 : -1) * (left - right)
   })
-  const active = rows.find(row => row.symbol === selected)
+  const active = rows.find(row => (row.id ?? row.symbol) === selected)
   const reset = () => {
     setQuery('')
     setSector('')
@@ -149,9 +156,10 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
       <div className="rg-screen-heading">
         <h2>{text('股票筛选器', 'Stock screener')}</h2>
       </div>
-      <span className="rg-screen-provider"><ScreenIcon />{text('基于可核验资料', 'Source-backed')}</span>
+      <span className="rg-screen-provider"><ScreenIcon />{historical ? text('自备样本', 'User sample') : text('基于可核验资料', 'Source-backed')}</span>
     </div>
-    <form className="rg-screen-ask" onSubmit={submit}>
+    {!demo && <HistoricalSample zh={zh} onChange={value => { reset(); setSample(value); setShow(value !== null) }}/>}
+    {!historical && <form className="rg-screen-ask" onSubmit={submit}>
       <textarea
         value={ask}
         onChange={event => setAsk(event.target.value)}
@@ -168,7 +176,7 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
       >
         <ArrowIcon />
       </button>
-    </form>
+    </form>}
     {researchPrepared && <p className="rg-screen-research-status" role="status">{text('已准备研究问题。请在金融助手中选择对话继续；尚未执行财务筛选。', 'Research question prepared. Choose a conversation in the assistant to continue; no financial screen has run yet.')}</p>}
     <div className="rg-screen-section-title">
       <div>
@@ -181,6 +189,7 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
         type="button"
         className="rg-screen-preset"
         key={item[1]}
+        disabled={historical !== null && index === 3}
         aria-pressed={preset === index}
         onClick={() => choose(index)}
       >
@@ -192,7 +201,8 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
       </button>)}
     </div>
     <div className="rg-screen-footer-row">
-      {!demo && <p className="rg-discovery-source">{text('使用已导入的资产指标；缺失数据不会当作零参加条件筛选。', 'Uses imported financial metrics. Missing data never counts as zero in filters.')}</p>}
+      {historical && <p className="rg-discovery-source" role="status">{text('历史样本', 'Historical sample')} · {historical.date} UTC · {historical.rows.length} {text('个在市标的，未披露的指标留空', 'listed members, unpublished metrics omitted')}</p>}
+      {!demo && !historical && <p className="rg-discovery-source">{text('使用已导入的资产指标；缺失数据不会当作零参加条件筛选。', 'Uses imported financial metrics. Missing data never counts as zero in filters.')}</p>}
       <button type="button" className="rg-screen-button" aria-expanded={show} onClick={() => setShow(value => !value)}>
         {show ? text('收起筛选结果', 'Hide results') : text('自定义筛选', 'Custom screen')}
       </button>
@@ -236,16 +246,16 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
               </th>)}
             </tr>
           </thead>
-          <tbody>{rows.map(row => <tr key={row.symbol}>
+          <tbody>{rows.map(row => <tr key={row.id ?? row.symbol}>
             <td>
               <button
                 type="button"
                 className="rg-screen-company"
-                aria-expanded={selected === row.symbol}
-                onClick={() => setSelected(current => current === row.symbol ? null : row.symbol)}
+                aria-expanded={selected === (row.id ?? row.symbol)}
+                onClick={() => setSelected(current => current === (row.id ?? row.symbol) ? null : (row.id ?? row.symbol))}
               >
                 <strong>{row.symbol}</strong>
-                <span>{row.name}</span>
+                <span>{row.name}{historical && ` · ${row.id}`}</span>
               </button>
             </td>
             <td>{row.sector || '—'}</td>
@@ -258,8 +268,9 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
       {rows.length === 0 && <p className="rg-screen-empty">{text('没有符合条件的公司。调整筛选或导入更多指标。', 'No matching companies. Adjust filters or import additional metrics.')}</p>}
       {active && <section className="rg-event-detail">
         <h3>{active.name} ({active.symbol})</h3>
-        {!demo && <p>{text('来自已导入的指标记录。', 'From an imported financial record.')}</p>}
-        <div className="rg-event-actions">
+        {historical && <p>{active.id} · {text('指标日期', 'Observation')} {active.asOf ?? '—'} · {text('可用日期', 'Available')} {active.availableAt ?? '—'}</p>}
+        {!demo && !historical && <p>{text('来自已导入的指标记录。', 'From an imported financial record.')}</p>}
+        {!historical && <div className="rg-event-actions">
           <button type="button" className="rg-btn" onClick={() => onOpenSymbol(active.symbol)}>{text('查看公司', 'View company')}</button>
           <button
             type="button"
@@ -268,7 +279,7 @@ export function ScreenerPanel({ nodes, demo, locale, onOpenSymbol, onResearch }:
           >
             {text('研究公司', 'Research company')}
           </button>
-        </div>
+        </div>}
       </section>}
     </>}
   </section>

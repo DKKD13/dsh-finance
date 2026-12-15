@@ -1,3 +1,4 @@
+import * as z from 'zod'
 import type { GraphNode, JsonValue } from '../src/graph.ts'
 import type { GraphResponse } from '../src/protocol.ts'
 import type { RevisionEntry } from '../src/store.ts'
@@ -63,6 +64,7 @@ export interface HypothesisInput {
   readonly thesis: string
   readonly status: string
   readonly confidence?: number
+  readonly reviewDate?: string
   readonly killCriteria: readonly string[]
   readonly evidenceId: string
   readonly direction: 'supports' | 'contradicts'
@@ -281,6 +283,10 @@ export class ResearchStore {
       this.set({ mutation: { status: 'error', error: { code: 'INVALID_THESIS', message: 'a non-empty thesis is required' } } })
       return null
     }
+    if (input.reviewDate !== undefined && !z.iso.date().safeParse(input.reviewDate).success) {
+      this.set({ mutation: { status: 'error', error: { code: 'INVALID_REVIEW_DATE', message: 'Use a valid YYYY-MM-DD review date' } } })
+      return null
+    }
     const id = this.runId(input.kind)
     const metadata: Record<string, JsonValue> = {
       thesis,
@@ -288,6 +294,7 @@ export class ResearchStore {
       references: [input.evidenceId],
       ...(input.stance === undefined ? {} : { stance: input.stance }),
       ...(input.confidence === undefined ? {} : { confidence: input.confidence }),
+      ...(input.reviewDate === undefined ? {} : { reviewDate: input.reviewDate }),
       ...(input.killCriteria.length === 0 ? {} : { killCriteria: [...input.killCriteria] }),
     }
     const response = await this.mutate({
