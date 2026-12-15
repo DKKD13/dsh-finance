@@ -1,6 +1,7 @@
 import { GraphError } from '../graph.ts'
 import { assertAvailableBy, timestamp } from './metadata.ts'
-import type { FxRateInput, PortfolioInput } from './types.ts'
+import { portfolioAllocation } from './portfolio-allocation.ts'
+import type { FxRateInput, PortfolioInput, PortfolioPositionInput } from './types.ts'
 
 function finite(value: number, field: string, minimum?: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || (minimum !== undefined && value < minimum)) {
@@ -9,86 +10,172 @@ function finite(value: number, field: string, minimum?: number): number {
   return value
 }
 
-function eligibleFx(input: PortfolioInput, from: string, to: string): FxRateInput {
+function eligibleFx(input: PortfolioInput, from: string, historical?: FxRateInput) {
+  const to = input.baseCurrency
   if (from === to) {
-    return { from, to, rate: 1, asOf: input.asOf, availableAt: input.asOf, provider: 'identity' }
+    if (historical !== undefined) throw new GraphError('INVALID_UNITS', 'costFx requires a foreign-currency holding')
+    return { from, to, rate: 1, asOf: input.asOf, availableAt: input.asOf, provider: 'identity', inverted: false }
   }
-  const candidates = input.fx.filter(rate => rate.from === from && rate.to === to)
-  if (candidates.length === 0) throw new GraphError('MISSING_FX', `missing direct FX snapshot ${from}/${to}; portfolio conversion fails closed`)
-  const eligible = candidates.filter(rate => timestamp(rate.asOf, `FX ${from}/${to}.asOf`) <= timestamp(input.asOf, 'portfolio.asOf')
-    && timestamp(rate.availableAt, `FX ${from}/${to}.availableAt`) <= timestamp(input.asOf, 'portfolio.asOf'))
-  if (eligible.length === 0) throw new GraphError('MISSING_FX', `no ${from}/${to} FX snapshot was available by ${input.asOf}`)
-  eligible.sort((left, right) => timestamp(right.asOf, 'FX.asOf') - timestamp(left.asOf, 'FX.asOf'))
-  const selected = eligible[0] as FxRateInput
-  finite(selected.rate, `FX ${from}/${to}.rate`, Number.MIN_VALUE)
-  if (!selected.provider) throw new GraphError('INVALID_METADATA', `FX ${from}/${to} provider is required`)
-  return selected
+  const cutoff = timestamp(input.asOf, 'portfolio.asOf')
+  const candidates = historical === undefined ? input.fx : [historical]
+  const selected = candidates.filter(rate =>
+    ((rate.from === from && rate.to === to) || (rate.from === to && rate.to === from))
+    && timestamp(rate.asOf, 'FX.asOf') <= cutoff && timestamp(rate.availableAt, 'FX.availableAt') <= cutoff,
+  ).sort((a, b) => timestamp(b.asOf, 'FX.asOf') - timestamp(a.asOf, 'FX.asOf')
+    || Number(b.from === from) - Number(a.from === from))[0]
+  if (!selected) throw new GraphError('MISSING_FX', `no ${from}/${to} FX snapshot was available by ${input.asOf}`)
+  const { asOf, availableAt, provider } = selected
+  if (typeof provider !== 'string' || !provider.trim()) throw new GraphError('INVALID_METADATA', `FX ${from}/${to} provider is required`)
+  const quoted = finite(selected.rate, `FX ${from}/${to}.rate`, Number.MIN_VALUE)
+  const inverted = selected.from !== from
+  const rate = inverted ? finite(1 / quoted, 'inverse FX', Number.MIN_VALUE) : quoted
+  return { from, to, rate, asOf, availableAt, provider, inverted }
 }
 
-/** Value positions in original currency and a direct, point-in-time FX base snapshot. */
+const defaultWarningDays = 7
+
+type Notice = { code: string; message: string; params?: Record<string, string | number> }
+
+// A sum of squared weights can land one ULP above an exact policy boundary.
+function exceeds(value: number, limit: number) {
+  return value - limit > 4 * Number.EPSILON * Math.max(value, limit)
+}
+
+function checkAge(input: PortfolioInput, asOf: string, subject: string, warnings: Notice[]) {
+  const age = (timestamp(input.asOf, 'portfolio.asOf') - timestamp(asOf, subject)) / 86_400_000
+  if (age <= (input.maxAgeDays ?? defaultWarningDays)) return
+  const message = `stale ${subject} as of ${asOf} at portfolio snapshot ${input.asOf}`
+  if (input.maxAgeDays !== undefined) throw new GraphError('STALE_DATA', message)
+  warnings.push({ code: 'stale', message, params: { subject, asOf } })
+}
+
+function valuePosition(input: PortfolioInput, position: PortfolioPositionInput, warnings: Notice[]) {
+  const { id, quantity, price, costBasisPerUnit, instrument } = position
+  const { currency } = instrument
+  finite(quantity, `${id}.quantity`)
+  finite(price, `${id}.price`, 0)
+  finite(costBasisPerUnit, `${id}.costBasisPerUnit`, 0)
+  assertAvailableBy(position.metadata, input.asOf, `position "${id}"`)
+  assertAvailableBy(instrument.metadata, input.asOf, `instrument "${instrument.id}"`)
+  checkAge(input, position.metadata.asOf, `${id} price`, warnings)
+  const fx = eligibleFx(input, currency)
+  if (currency !== input.baseCurrency) {
+    checkAge(input, fx.asOf, `FX ${currency}/${input.baseCurrency}`, warnings)
+    if (position.costFx === undefined) warnings.push({
+      code: 'costFx', message: `${id} cost uses snapshot FX, excluding holding-period FX P&L`, params: { id },
+    })
+  }
+  const costFx = position.costFx === undefined ? fx : eligibleFx(input, currency, position.costFx)
+  const leverage = position.leverage === undefined ? 1 : finite(position.leverage, 'leverage')
+  const marketValue = finite(quantity * price, 'marketValue')
+  const cost = finite(quantity * costBasisPerUnit, 'costBasis')
+  const baseMarketValue = finite(marketValue * fx.rate, 'base.marketValue')
+  const baseCost = finite(cost * costFx.rate, 'base.costBasis')
+  if (leverage === 0) throw new GraphError('INVALID_NUMBER', 'leverage cannot be zero')
+  const underlyingId = position.underlyingId === undefined ? instrument.id : position.underlyingId
+  if (typeof underlyingId !== 'string' || !underlyingId.trim()) throw new GraphError('INVALID_METADATA', 'underlyingId must be nonempty')
+  return {
+    id, instrumentId: instrument.id, instrumentTitle: instrument.title, currency, fx, costFx, leverage, underlyingId,
+    exposure: finite(baseMarketValue * leverage, 'exposure'),
+    original: { quantity, price, costBasis: cost, marketValue, unrealizedPnl: marketValue - cost },
+    base: { currency: input.baseCurrency, costBasis: baseCost, marketValue: baseMarketValue, unrealizedPnl: baseMarketValue - baseCost },
+  }
+}
+
+type ValuedPosition = ReturnType<typeof valuePosition>
+
+function concentrationOf(input: PortfolioInput, rows: ValuedPosition[], total: number, warnings: Notice[]) {
+  const limits = input.concentrationLimits
+  if (limits !== undefined && (typeof limits !== 'object' || !limits || Array.isArray(limits))) {
+    throw new GraphError('INVALID_METADATA', 'concentrationLimits must be an object')
+  }
+  const top1Limit = limits?.top1Weight === undefined ? 0.25 : finite(limits.top1Weight, 'top1Weight', 0)
+  const hhiLimit = limits?.hhi === undefined ? 0.2 : finite(limits.hhi, 'hhi', 0)
+  const byInstrument = new Map<string, number>()
+  for (const row of rows) {
+    byInstrument.set(row.instrumentId, (byInstrument.get(row.instrumentId) ?? 0) + row.base.marketValue)
+  }
+  const weights = Array.from(byInstrument.values(), value => Math.abs(value) / total).sort((a, b) => b - a)
+  const hhi = finite(weights.reduce((sum, weight) => sum + weight * weight, 0), 'hhi')
+  const top1Weight = weights[0] ?? 0
+  if (exceeds(top1Weight, top1Limit)) warnings.push({
+    code: 'weight', message: `largest instrument exceeds ${top1Limit * 100}% of NAV`, params: { limit: top1Limit * 100 },
+  })
+  if (exceeds(hhi, hhiLimit)) warnings.push({
+    code: 'hhi', message: `portfolio HHI exceeds ${hhiLimit}`, params: { limit: hhiLimit },
+  })
+  const invested = weights.reduce((sum, weight) => sum + weight, 0)
+  return {
+    basis: 'absolute net market value per instrument divided by NAV, excluding cash from the numerator',
+    limits: { top1Weight: top1Limit, hhi: hhiLimit },
+    top1Weight, top5Weight: weights.slice(0, 5).reduce((sum, weight) => sum + weight, 0),
+    hhi, effectivePositions: hhi > 0 ? finite(invested ** 2 / hhi, 'effectivePositions') : null,
+    effectivePositionsBasis: 'inverse HHI after normalizing absolute instrument weights to exclude idle cash',
+  }
+}
+
+function exposures(rows: ValuedPosition[], total: number) {
+  const buckets = new Map<string, { net: number; gross: number }>()
+  for (const { underlyingId, exposure } of rows) {
+    const bucket = buckets.get(underlyingId) ?? { net: 0, gross: 0 }
+    buckets.set(underlyingId, { net: bucket.net + exposure, gross: bucket.gross + Math.abs(exposure) })
+  }
+  const gross = rows.reduce((sum, row) => sum + Math.abs(row.exposure), 0)
+  return {
+    basis: 'signed market value times supplied leverage (default 1), grouped by underlyingId or instrument id',
+    byUnderlying: Object.fromEntries(buckets), grossLeverage: finite(gross / total, 'grossLeverage'),
+  }
+}
+
+function currencyTotals(rows: ValuedPosition[]) {
+  const totals = new Map<string, { marketValue: number; costBasis: number; unrealizedPnl: number }>()
+  for (const { currency, original } of rows) {
+    const previous = totals.get(currency) ?? { marketValue: 0, costBasis: 0, unrealizedPnl: 0 }
+    totals.set(currency, {
+      marketValue: previous.marketValue + original.marketValue,
+      costBasis: previous.costBasis + original.costBasis,
+      unrealizedPnl: previous.unrealizedPnl + original.unrealizedPnl,
+    })
+  }
+  return Object.fromEntries(totals)
+}
+
+/** A NAV snapshot with optional base cash. A time series is required to measure drawdown. */
 export function calculatePortfolio(input: PortfolioInput) {
   timestamp(input.asOf, 'portfolio.asOf')
   if (!input.baseCurrency) throw new GraphError('INVALID_UNITS', 'baseCurrency is required')
-  if (!Array.isArray(input.positions) || input.positions.length === 0) {
-    throw new GraphError('EMPTY_PORTFOLIO', 'portfolio requires at least one position')
+  const cash = input.cash === undefined ? 0 : finite(input.cash, 'cash')
+  if (!Array.isArray(input.positions) || (input.positions.length === 0 && cash <= 0)) {
+    throw new GraphError('EMPTY_PORTFOLIO', 'portfolio requires a position or positive cash')
   }
+  if (input.maxAgeDays !== undefined) finite(input.maxAgeDays, 'maxAgeDays', 0)
+  const warnings: Notice[] = []
+  if (input.cash === undefined) warnings.push({ code: 'cash', message: 'base cash not supplied, weights exclude cash' })
   const ids = new Set<string>()
-  const positions = input.positions.map(position => {
+  const rows = input.positions.map(position => {
     if (ids.has(position.id)) throw new GraphError('DUPLICATE_POSITION', `position "${position.id}" occurs more than once`)
     ids.add(position.id)
-    finite(position.quantity, `${position.id}.quantity`, 0)
-    finite(position.price, `${position.id}.price`, 0)
-    finite(position.costBasisPerUnit, `${position.id}.costBasisPerUnit`, 0)
-    assertAvailableBy(position.metadata, input.asOf, `position "${position.id}"`)
-    assertAvailableBy(position.instrument.metadata, input.asOf, `instrument "${position.instrument.id}"`)
-    const currency = position.instrument.currency
-    const marketValue = position.quantity * position.price
-    const cost = position.quantity * position.costBasisPerUnit
-    const unrealizedPnl = marketValue - cost
-    const fx = eligibleFx(input, currency, input.baseCurrency)
-    const baseMarketValue = marketValue * fx.rate
-    return {
-      id: position.id,
-      instrumentId: position.instrument.id,
-      currency,
-      original: { quantity: position.quantity, price: position.price, costBasis: cost, marketValue, unrealizedPnl },
-      fx: { from: fx.from, to: fx.to, rate: fx.rate, asOf: fx.asOf, availableAt: fx.availableAt, provider: fx.provider },
-      base: { currency: input.baseCurrency, costBasis: cost * fx.rate, marketValue: baseMarketValue, unrealizedPnl: unrealizedPnl * fx.rate },
-      weight: 0,
-    }
+    return valuePosition(input, position, warnings)
   })
-  const total = positions.reduce((sum, position) => sum + position.base.marketValue, 0)
-  if (total <= 0) throw new GraphError('NON_POSITIVE_PORTFOLIO', 'base market value must be positive to compute weights')
-  for (const position of positions) position.weight = position.base.marketValue / total
-  const weights = positions.map(position => position.weight).sort((left, right) => right - left)
-  const hhi = weights.reduce((sum, weight) => sum + weight * weight, 0)
-  const byCurrency: Record<string, { marketValue: number; costBasis: number; unrealizedPnl: number }> = {}
-  for (const position of positions) {
-    const aggregate = byCurrency[position.currency] ?? { marketValue: 0, costBasis: 0, unrealizedPnl: 0 }
-    aggregate.marketValue += position.original.marketValue
-    aggregate.costBasis += position.original.costBasis
-    aggregate.unrealizedPnl += position.original.unrealizedPnl
-    byCurrency[position.currency] = aggregate
-  }
-  const warnings: string[] = []
-  if ((weights[0] as number) > 0.25) warnings.push('largest position exceeds 25% of base market value')
-  if (hhi > 0.2) warnings.push('portfolio HHI exceeds 0.20')
+  const total = finite(rows.reduce((sum, row) => sum + row.base.marketValue, cash), 'NAV')
+  if (total <= 0) throw new GraphError('NON_POSITIVE_PORTFOLIO', 'base net asset value must be positive to compute weights')
+  const positions = rows.map(row => ({ ...row, weight: finite(row.base.marketValue / total, 'weight') }))
+  const concentration = concentrationOf(input, rows, total, warnings)
+  const notices = new Map(warnings.map(notice => [notice.message, notice]))
   return {
-    asOf: input.asOf,
-    baseCurrency: input.baseCurrency,
-    positions,
-    originalCurrencyTotals: byCurrency,
+    asOf: input.asOf, baseCurrency: input.baseCurrency, positions, cash, cashIncluded: input.cash !== undefined, cashWeight: finite(cash / total, 'cashWeight'),
+    originalCurrencyTotals: currencyTotals(rows),
     totals: {
       marketValue: total,
-      costBasis: positions.reduce((sum, position) => sum + position.base.costBasis, 0),
-      unrealizedPnl: positions.reduce((sum, position) => sum + position.base.unrealizedPnl, 0),
+      costBasis: finite(rows.reduce((sum, row) => sum + row.base.costBasis, cash), 'total cost'),
+      unrealizedPnl: finite(rows.reduce((sum, row) => sum + row.base.unrealizedPnl, 0), 'total P&L'),
     },
-    concentration: {
-      top1Weight: weights[0] as number,
-      top5Weight: weights.slice(0, 5).reduce((sum, weight) => sum + weight, 0),
-      hhi,
-      effectivePositions: 1 / hhi,
-    },
-    warnings,
+    concentration,
+    exposure: exposures(rows, total),
+    allocation: portfolioAllocation(input, positions, total),
+    freshness: { maxAgeDays: input.maxAgeDays ?? defaultWarningDays, policy: input.maxAgeDays === undefined ? 'warn' : 'reject' },
+    drawdown: null,
+    drawdownReason: 'a single snapshot does not provide a NAV history',
+    warnings: [...notices.keys()], notices: [...notices.values()],
   }
 }
