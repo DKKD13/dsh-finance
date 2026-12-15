@@ -113,6 +113,7 @@ function EvidenceAction({ research, t, nodes, hypotheses }: {
   const [status, setStatus] = useState('open')
   const [confidence, setConfidence] = useState('')
   const [criteria, setCriteria] = useState('')
+  const [reviewDate, setReviewDate] = useState('')
   const [hypothesisId, setHypothesisId] = useState('')
   const [direction, setDirection] = useState<'supports' | 'contradicts'>('supports')
   const [reliability, setReliability] = useState('')
@@ -129,6 +130,7 @@ function EvidenceAction({ research, t, nodes, hypotheses }: {
         thesis,
         status,
         ...(optionalNumber(confidence) === undefined ? {} : { confidence: optionalNumber(confidence) as number }),
+        ...(reviewDate ? { reviewDate } : {}),
         killCriteria: criteria.split(/\r?\n/u).map(line => line.trim()).filter(line => line.length > 0),
         evidenceId: action.evidenceId,
         direction,
@@ -157,6 +159,7 @@ function EvidenceAction({ research, t, nodes, hypotheses }: {
             <Field label={t('hypotheses.status')}><input required value={status} onChange={event => { setStatus(event.target.value) }} /></Field>
             <Field label={t('hypotheses.confidence')} hint={t('hypotheses.metricHint')}><input type="number" min="0" max="1" step="0.01" value={confidence} onChange={event => { setConfidence(event.target.value) }} /></Field>
           </div>
+          <Field label={t('hypotheses.reviewDate')}><input type="date" value={reviewDate} onChange={event => setReviewDate(event.target.value)} /></Field>
           <Field label={t('hypotheses.thesis')}><textarea required rows={3} value={thesis} onChange={event => { setThesis(event.target.value) }} /></Field>
           <Field label={t('hypotheses.killCriteria')} hint={t('hypotheses.killCriteriaHint')}><textarea rows={3} value={criteria} onChange={event => { setCriteria(event.target.value) }} /></Field>
         </> : <Field label={t('hypotheses.linkTarget')}><select required value={hypothesisId} onChange={event => { setHypothesisId(event.target.value) }}><option value="" disabled>{t('hypotheses.selectTarget')}</option>{hypotheses.map(node => <option value={node.id} key={node.id}>{node.title} ({node.id})</option>)}</select></Field>}
@@ -267,6 +270,15 @@ function HypothesisReview({ research, t, active, sourceIds, onResearch, onOpenRe
   </section>
 }
 
+function ReviewDate({ node, t }: { readonly node: GraphNode; readonly t: Translate }) {
+  const { reviewDate, status } = node.metadata
+  if (typeof reviewDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(reviewDate)) return null
+  const overdue = status === 'open' && reviewDate < new Date().toISOString().slice(0, 10)
+  return <span className={overdue ? 'rg-research-warning' : undefined}>
+    {t('hypotheses.reviewDate')} · <time dateTime={reviewDate}>{reviewDate}</time>{overdue && <strong> · {t('hypotheses.overdue')}</strong>}
+  </span>
+}
+
 export function HypothesesPanel({ research, t, nodes, edges, graphPhase, graphError, onRefreshGraph, onOpenGraph, onOpenReport, onOpenLibrary, onResearch }: HypothesesPanelProps) {
   const state = useResearch(research)
   const detailTitle = useRef<HTMLHeadingElement>(null)
@@ -327,10 +339,10 @@ export function HypothesesPanel({ research, t, nodes, edges, graphPhase, graphEr
         <div className="rg-view-columns">
           {(['bull', 'bear'] as const).map(stance => <section key={stance} className="rg-view-column" aria-label={t(`views.${stance}`)}>
             <header><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><path d={stance === 'bull' ? 'M3 14l5-5 4 3 5-7M12 5h5v5' : 'M3 6l5 5 4-3 5 7M12 15h5v-5'} /></svg><h3>{t(`views.${stance}`)}</h3><span>{hypotheses.filter(node => viewStance(node) === stance).length}</span></header>
-            <div className="rg-hypothesis-list">{hypotheses.filter(node => viewStance(node) === stance).length === 0 ? <FinanceEmpty>{t(`views.empty.${stance}`)}</FinanceEmpty> : hypotheses.filter(node => viewStance(node) === stance).map(node => <button type="button" key={node.id} data-node-id={node.id} data-selected={active?.id === node.id || undefined} onClick={event => { openDetail(node.id, event.currentTarget) }}><strong>{node.title}</strong><span>{t('hypotheses.confidence')} · {displayConfidence(node.metadata.confidence)}</span></button>)}</div>
+            <div className="rg-hypothesis-list">{hypotheses.filter(node => viewStance(node) === stance).length === 0 ? <FinanceEmpty>{t(`views.empty.${stance}`)}</FinanceEmpty> : hypotheses.filter(node => viewStance(node) === stance).map(node => <button type="button" key={node.id} data-node-id={node.id} data-selected={active?.id === node.id || undefined} onClick={event => { openDetail(node.id, event.currentTarget) }}><strong>{node.title}</strong><span>{t('hypotheses.confidence')} · {displayConfidence(node.metadata.confidence)}</span><ReviewDate node={node} t={t} /></button>)}</div>
           </section>)}
         </div>
-        {hypotheses.some(node => !viewStance(node)) && <details className="rg-view-unassigned" open={unassignedOpen ?? hypotheses.every(node => !viewStance(node))} onToggle={event => { setUnassignedOpen(event.currentTarget.open) }}><summary><span>{t('views.unassigned')}</span><span>{hypotheses.filter(node => !viewStance(node)).length}</span></summary><div className="rg-view-unassigned-body"><p>{t('views.unassignedHint')}</p><div className="rg-hypothesis-list">{hypotheses.filter(node => !viewStance(node)).map(node => <button type="button" key={node.id} data-node-id={node.id} data-selected={active?.id === node.id || undefined} onClick={event => { openDetail(node.id, event.currentTarget) }}><strong>{node.title}</strong><span>{t(`kind.${node.kind}`)}</span></button>)}</div></div></details>}
+        {hypotheses.some(node => !viewStance(node)) && <details className="rg-view-unassigned" open={unassignedOpen ?? hypotheses.every(node => !viewStance(node))} onToggle={event => { setUnassignedOpen(event.currentTarget.open) }}><summary><span>{t('views.unassigned')}</span><span>{hypotheses.filter(node => !viewStance(node)).length}</span></summary><div className="rg-view-unassigned-body"><p>{t('views.unassignedHint')}</p><div className="rg-hypothesis-list">{hypotheses.filter(node => !viewStance(node)).map(node => <button type="button" key={node.id} data-node-id={node.id} data-selected={active?.id === node.id || undefined} onClick={event => { openDetail(node.id, event.currentTarget) }}><strong>{node.title}</strong><span>{t(`kind.${node.kind}`)}</span><ReviewDate node={node} t={t} /></button>)}</div></div></details>}
       </div>
       <article className="rg-hypothesis-detail" aria-label={t('hypotheses.detail')}>
         {active === undefined ? <div className="rg-state"><p>{t('hypotheses.selectPrompt')}</p><button type="button" className="rg-btn" onClick={onOpenLibrary}>{t('hypotheses.fromLibrary')}</button></div> : <>
@@ -341,6 +353,7 @@ export function HypothesesPanel({ research, t, nodes, edges, graphPhase, graphEr
           ]} disabled={state.mutation.status === 'loading'} onChange={stance => { void research.setViewStance(active.id, stance) }} />{!viewStance(active) && <small>{t('views.unassigned')}</small>}</div>
           {state.mutation.error && <p role="alert" className="rg-finance-form-error">{state.mutation.error.message}</p>}
           {!evidence.some(item => item.direction === 'contradicts') && <p className="rg-research-warning" role="status">{t('hypotheses.noContradictions')}</p>}
+          <ReviewDate node={active} t={t} />
           <dl className="rg-hypothesis-thesis"><div><dt>{t('hypotheses.thesis')}</dt><dd><div className="rg-hypothesis-markdown rg-hypothesis-thesis-copy"><MarkdownText text={protectReportCurrency(typeof active.metadata.thesis === 'string' ? active.metadata.thesis : active.content || '—')} labels={markdownLabels} omitHtml /></div></dd></div><div><dt>{t('hypotheses.confidence')}</dt><dd>{displayConfidence(active.metadata.confidence)}</dd></div><div><dt>{t('hypotheses.status')}</dt><dd>{typeof active.metadata.status === 'string' ? active.metadata.status : '—'}</dd></div><div><dt>{t('hypotheses.killCriteria')}</dt><dd>{criteria.length === 0 ? '—' : <ul className="rg-hypothesis-criteria">{criteria.map((criterion, index) => <li key={`${index}:${criterion}`}><div className="rg-hypothesis-markdown"><MarkdownText text={protectReportCurrency(criterion)} labels={markdownLabels} omitHtml variant="compact" /></div></li>)}</ul>}</dd></div></dl>
           <HypothesisReview key={active.id} research={research} t={t} active={active} sourceIds={sourceIds} onResearch={onResearch} onOpenReport={onOpenReport} />
           <section className="rg-finance-block"><h4>{t('hypotheses.supports')}</h4><EvidenceList active={active} evidence={evidence.filter(item => item.direction === 'supports')} t={t} onOpenGraph={onOpenGraph} /></section>

@@ -69,6 +69,15 @@ export const SCREENING_STYLE = `
 .rg-screen-demo svg { margin-top: 1px; color: var(--dsw-alias-state-warn-primary); }
 .rg-screen-demo strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .rg-screen-demo span { grid-column: 2; }
+.rg-screen-history { margin-bottom:16px; font-size:13px; }
+.rg-screen-history summary { cursor:pointer; color:var(--rg-screen-blue); }
+.rg-screen-history p { color:var(--dsw-alias-label-secondary); line-height:1.55; }
+.rg-screen-history pre { overflow:auto; max-height:240px; }
+.rg-screen-history form, .rg-screen-history label { display:grid; gap:8px; margin-top:8px; min-width:0; }
+.rg-screen-history textarea, .rg-screen-history input { width:100%; color:inherit; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:6px; padding:8px; }
+.rg-screen-history textarea { resize:vertical; font-family:var(--ds-font-family-code,monospace); }
+.rg-screen-history input { max-width:190px; }
+.rg-screen-history [role=alert] { color:var(--rg-screen-red); overflow-wrap:anywhere; }
 .rg-screen-ask {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
