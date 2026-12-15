@@ -263,6 +263,9 @@ export function AllocationBars({ items, concentration, selectedId, onSelect, t }
   readonly t: Translate
 }) {
   const maxPnl = Math.max(1e-9, ...items.map(item => Math.abs(item.pnl ?? 0)))
+  const signed = items.some(item => item.weight !== null && item.weight < 0)
+  const maxWeight = Math.max(1, ...items.map(item => Math.abs(item.weight ?? 0)))
+  const origin = signed ? 90 : 0
   const percentFormat = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 })
   const concentrationFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 })
   return (
@@ -275,10 +278,12 @@ export function AllocationBars({ items, concentration, selectedId, onSelect, t }
     >
       {concentration !== undefined && <dl className="rg-chart-inline-facts">{['top1Weight', 'top5Weight', 'hhi', 'effectivePositions'].map(key => <div key={key}><dt>{t(`finance.portfolio.${key}`)}</dt><dd>{typeof concentration[key] === 'number' ? key.endsWith('Weight') ? percentFormat.format(concentration[key] as number) : concentrationFormat.format(concentration[key] as number) : formatNumber(concentration[key])}</dd></div>)}</dl>}
       {items.length === 0 ? <FinanceEmpty>{t('chart.noPositions')}</FinanceEmpty> : <div className="rg-allocation-bars">{items.map(item => {
+        const short = item.weight !== null && item.weight < 0
+        const width = Math.abs(item.weight ?? 0) / maxWeight * (180 - origin)
         const pnlWidth = item.pnl === null ? 0 : (Math.abs(item.pnl) / maxPnl) * 86
         return <button type="button" key={item.id} className="rg-allocation-row" data-selected={selectedId === item.id || undefined} aria-pressed={selectedId === item.id} onClick={() => { onSelect?.(item.id) }}>
           <span className="rg-allocation-label">{item.label}<small>{item.currency}</small></span>
-          <svg viewBox="0 0 180 24" role="img" aria-label={`${t('finance.portfolio.columns.weight')}: ${item.weight === null ? '—' : percentFormat.format(item.weight)}`}><line className="rg-chart-axis" x1="0" x2="180" y1="20" y2="20" /><rect className="rg-chart-weight" x="0" y="9" width={Math.max(0, Math.min(180, (item.weight ?? 0) * 180))} height="11" /><text x="0" y="8">{item.weight === null ? '—' : percentFormat.format(item.weight)}</text></svg>
+          <svg viewBox="0 0 180 24" role="img" aria-label={`${t('finance.portfolio.columns.weight')}: ${item.weight === null ? '—' : percentFormat.format(item.weight)}`}><line className="rg-chart-axis" x1="0" x2="180" y1="20" y2="20" />{signed && <line className="rg-chart-zero" x1="90" x2="90" y1="8" y2="22" />}<rect className="rg-chart-weight" data-direction={short ? 'negative' : 'positive'} x={short ? origin - width : origin} y="9" width={width} height="11" /><text x="0" y="8">{item.weight === null ? '—' : percentFormat.format(item.weight)}</text></svg>
           <svg viewBox="0 0 180 24" role="img" aria-label={`${t('finance.portfolio.columns.unrealizedPnl')}: ${formatNumber(item.pnl)}`}><line className="rg-chart-zero" x1="90" x2="90" y1="2" y2="22" />{item.pnl !== null && <rect className="rg-chart-pnl" data-direction={item.pnl >= 0 ? 'positive' : 'negative'} x={item.pnl >= 0 ? 90 : 90 - pnlWidth} y="6" width={Math.max(1, pnlWidth)} height="12" />}<text x={item.pnl !== null && item.pnl < 0 ? 86 : 94} y="16" textAnchor={item.pnl !== null && item.pnl < 0 ? 'end' : 'start'}>{formatNumber(item.pnl)}</text></svg>
         </button>
       })}</div>}

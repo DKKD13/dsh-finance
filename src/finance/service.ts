@@ -307,11 +307,20 @@ export class FinanceService extends Service {
       metadata: { ...portfolioMetadata, baseCurrency: input.baseCurrency, snapshotRunId: metadata.runId, result: asJson(result), warnings: result.warnings },
     }]
     const edges: EdgeInput[] = []
+    const instruments = new Map<string, string>()
     for (const position of input.positions) {
       const calculated = result.positions.find(entry => entry.id === position.id)
       if (calculated === undefined) throw new GraphError('INTERNAL', `missing calculated position ${position.id}`)
       const positionMetadata = financeMetadata(position.metadata, asJson(position))
-      nodes.push(instrumentNode(position.instrument))
+      const instrument = position.instrument
+      const definition = canonicalJson(asJson(instrument))
+      const existing = instruments.get(instrument.id)
+      if (existing === undefined) {
+        instruments.set(instrument.id, definition)
+        nodes.push(instrumentNode(instrument))
+      } else if (existing !== definition) {
+        throw new GraphError('CONFLICTING_INSTRUMENT', `inconsistent definitions for instrument "${instrument.id}"`)
+      }
       nodes.push({
         id: position.id,
         kind: 'position',

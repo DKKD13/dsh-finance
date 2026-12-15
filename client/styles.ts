@@ -732,7 +732,7 @@ export const STYLE_TEXT = `
 .rg-allocation-row svg text, .rg-scenario-bars svg text { fill: var(--dsw-alias-label-secondary); font-size: 8px; font-variant-numeric: tabular-nums; }
 .rg-chart-weight { fill: var(--dsw-alias-state-business-primary); opacity: .75; }
 .rg-chart-pnl[data-direction='positive'] { fill: var(--dsw-alias-state-success-primary); }
-.rg-chart-pnl[data-direction='negative'] { fill: var(--dsw-alias-state-error-primary); }
+.rg-chart-weight[data-direction='negative'], .rg-chart-pnl[data-direction='negative'] { fill: var(--dsw-alias-state-error-primary); }
 .rg-scenario-bars > button { display: grid; grid-template-columns: minmax(150px, .65fr) minmax(200px, 1.35fr); align-items: center; gap: 16px; width: 100%; padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .rg-finance-table-link { text-align: left; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .rg-finance-table-link:hover { text-decoration: underline; }

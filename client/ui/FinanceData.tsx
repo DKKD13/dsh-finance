@@ -93,10 +93,19 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
   const positions = (Array.isArray(result.positions) ? result.positions : []).map(asRecord).filter((row): row is Record<string, unknown> => row !== undefined)
   const totals = asRecord(result.totals)
   const concentration = asRecord(result.concentration)
+  const exposure = asRecord(result.exposure)
   const returns = readPortfolioReturns(result)
-  const warnings = Array.isArray(result.warnings) ? result.warnings.filter((entry): entry is string => typeof entry === 'string') : []
+  const notices = Array.isArray(result.notices) ? result.notices.map(asRecord) : []
+  const warnings = (Array.isArray(result.warnings) ? result.warnings : []).flatMap((message, i) => {
+    if (typeof message !== 'string') return []
+    const notice = notices[i]
+    if (!notice || typeof notice.code !== 'string' || notice.message !== message) return [message]
+    const key = `finance.portfolio.notice.${notice.code}`
+    const translated = t(key, asRecord(notice.params))
+    return [translated === key ? message : translated]
+  })
   const fxRows = positions.map(position => asRecord(position.fx)).filter((row): row is Record<string, unknown> => row !== undefined)
-  const positionLabel = (position: Record<string, unknown>) => instrumentLabels?.get(String(position.instrumentId)) || displayValue(position.instrumentId ?? position.id)
+  const positionLabel = (position: Record<string, unknown>) => instrumentLabels?.get(String(position.instrumentId)) || displayValue(position.instrumentTitle ?? position.instrumentId ?? position.id)
   const weightFormat = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 })
   const allocation = positions.map((position, index) => {
     const original = asRecord(position.original)
@@ -110,7 +119,9 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
       <dl className="rg-finance-summary">
         <div><dt>{t('finance.portfolio.asOf')}</dt><dd>{displayValue(result.asOf)}</dd></div>
         <div><dt>{t('finance.portfolio.baseCurrency')}</dt><dd>{displayValue(result.baseCurrency)}</dd></div>
-        {totals !== undefined && Object.entries(totals).map(([key, entry]) => <div key={key}><dt>{t(`finance.portfolio.${key}`)}</dt><dd>{formatNumber(entry)}</dd></div>)}
+        {totals !== undefined && Object.entries(totals).map(([key, entry]) => <div key={key}><dt>{t(`finance.portfolio.${key === 'marketValue' && result.cashIncluded === true ? 'nav' : key}`)}</dt><dd>{formatNumber(entry)}</dd></div>)}
+        {result.cashIncluded === true && <div><dt>{t('finance.portfolio.cash')}</dt><dd>{formatNumber(result.cash)} · {formatPercent(result.cashWeight)}</dd></div>}
+        {typeof exposure?.grossLeverage === 'number' && <div><dt>{t('finance.portfolio.grossLeverage')}</dt><dd>{formatNumber(exposure.grossLeverage)}×</dd></div>}
       </dl>
       {warnings.length > 0 && <ul className="rg-chart-warnings">{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
       <AllocationBars items={allocation} concentration={concentration} selectedId={selectedPosition} onSelect={setSelectedPosition} t={t} />

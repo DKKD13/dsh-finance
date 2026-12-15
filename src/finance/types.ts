@@ -103,6 +103,9 @@ export interface PortfolioPositionInput {
   quantity: number
   price: number
   costBasisPerUnit: number
+  costFx?: FxRateInput
+  leverage?: number
+  underlyingId?: string
   metadata: FinanceMetadataInput
 }
 
@@ -115,6 +118,10 @@ export interface PortfolioInput {
   baseCurrency: string
   asOf: string
   positions: PortfolioPositionInput[]
+  /** Cash in the base currency. */
+  cash?: number
+  maxAgeDays?: number
+  concentrationLimits?: { top1Weight?: number; hhi?: number }
   fx: FxRateInput[]
   metadata: FinanceMetadataInput
 }
