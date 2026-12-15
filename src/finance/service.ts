@@ -79,6 +79,8 @@ function instrumentNode(input: InstrumentInput, extra: JsonObject = {}): GraphPl
     metadata: {
       ...metadata,
       symbol: input.symbol ?? input.title,
+      ...(input.sector === undefined ? {} : { sector: input.sector }),
+      ...(input.themes === undefined ? {} : { themes: input.themes }),
       currency: input.currency,
       ...extra,
     },

@@ -30,6 +30,8 @@ export interface InstrumentInput {
   id: string
   title: string
   symbol?: string
+  sector?: string
+  themes?: string[]
   currency: string
   metadata: FinanceMetadataInput
 }
@@ -121,6 +123,7 @@ export interface PortfolioInput {
   /** Cash in the base currency. */
   cash?: number
   maxAgeDays?: number
+  targetWeights?: Record<string, number>
   concentrationLimits?: { top1Weight?: number; hhi?: number }
   fx: FxRateInput[]
   metadata: FinanceMetadataInput

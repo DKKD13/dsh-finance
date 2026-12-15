@@ -1,5 +1,6 @@
 import { GraphError } from '../graph.ts'
 import { assertAvailableBy, timestamp } from './metadata.ts'
+import { portfolioAllocation } from './portfolio-allocation.ts'
 import type { FxRateInput, PortfolioInput, PortfolioPositionInput } from './types.ts'
 
 function finite(value: number, field: string, minimum?: number): number {
@@ -171,6 +172,7 @@ export function calculatePortfolio(input: PortfolioInput) {
     },
     concentration,
     exposure: exposures(rows, total),
+    allocation: portfolioAllocation(input, positions, total),
     freshness: { maxAgeDays: input.maxAgeDays ?? defaultWarningDays, policy: input.maxAgeDays === undefined ? 'warn' : 'reject' },
     drawdown: null,
     drawdownReason: 'a single snapshot does not provide a NAV history',

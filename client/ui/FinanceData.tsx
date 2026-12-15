@@ -3,6 +3,7 @@ import type { JsonValue } from '../../src/graph.ts'
 import type { Translate } from '../store.ts'
 import { readPortfolioReturns } from '../chart-data.ts'
 import { asRecord, displayValue, FinanceEmpty, formatAmount, formatNumber, formatPercent, operationResult, Provenance, ProvenanceList, RawJson } from './FinanceCommon.tsx'
+import { PortfolioAnalysis } from './PortfolioAnalysis.tsx'
 import { AllocationBars, ChartFrame, ReturnSparkline, ScenarioBars, SensitivityMatrix } from './FinanceCharts.tsx'
 import type { ScenarioReference } from './FinanceCharts.tsx'
 
@@ -144,6 +145,7 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
           </table>
         </div>
       )}
+      <PortfolioAnalysis result={result} instruments={instrumentLabels} t={t} />
       <section className="rg-finance-subsection"><h4>{t('finance.portfolio.returns')}</h4>
         {returns.length === 0 ? <FinanceEmpty>{t('finance.portfolio.noReturns')}</FinanceEmpty> : <ChartFrame title={t('finance.portfolio.returns')} t={t} table={{ columns: ['timestamp', 'return'], rows: returns.map(point => [point.timestamp, point.value === null ? '—' : String(point.value)]) }}><ReturnSparkline points={returns} t={t} /></ChartFrame>}
       </section>
