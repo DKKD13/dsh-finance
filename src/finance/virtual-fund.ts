@@ -3,6 +3,7 @@ import type { GraphNode, JsonValue } from '../graph.ts'
 import type { GraphPlan, GraphPlanNode } from '../plan.ts'
 import type { ResearchGraphService } from '../service.ts'
 import { canonicalJson, effectiveAvailableAt, hashId, isYahooHistoryNode, timestamp } from './metadata.ts'
+import { executeFundLedger, sameFundExecution } from './fund-ledger.ts'
 import type { JsonObject } from './types.ts'
 
 export const FUND_RESEARCHER_ROLES = ['manager', 'analyst', 'reviewer'] as const
@@ -48,6 +49,11 @@ export interface FundTradeInput {
   readonly symbol: string
   /** Positive buys shares; negative sells shares. */
   readonly quantity: number
+  /** Final price in the fund currency. Otherwise use the mark plus adverse slippage. */
+  readonly executionPrice?: number
+  /** Per-fill fee in the fund currency. */
+  readonly fee?: number
+  readonly slippageBps?: number
 }
 
 export interface FundAdvanceInput {
@@ -55,6 +61,8 @@ export interface FundAdvanceInput {
   readonly asOf: string
   readonly prices: readonly FundPriceInput[]
   readonly trades: readonly FundTradeInput[]
+  /** Inclusive maximum age since the verified quote timestamp. Unbounded when omitted. */
+  readonly maxPriceAgeMs?: number
   readonly summary?: string
 }
 
@@ -335,6 +343,7 @@ function parsedContent(node: GraphNode): JsonValue | undefined {
 }
 
 interface PriceEvidence {
+  readonly observedAt: string
   readonly price: number
   readonly currency: string
   readonly availableAt: string
@@ -386,8 +395,13 @@ function pointEvidence(node: GraphNode, point: JsonRecord, symbol: string): Pric
   if (availableAt.value !== recordTimeline.value) {
     throw new GraphError('SOURCE_TIME_MISMATCH', `price record "${node.id}" observation time does not match its record timestamp`)
   }
+  // A delayed publication must never make an older observation look fresh.
+  const dates = [point.observedAt, point.asOf, node.metadata.asOf, availableAt.value]
+    .filter(date => date !== undefined)
+    .map(date => timestamp(date, `${node.id}.observedAt`))
+  const observedAt = new Date(Math.min(...dates)).toISOString()
   return {
-    price,
+    observedAt, price,
     currency: currencyValue.toUpperCase(),
     availableAt: availableAt.value,
     milliseconds: availableAt.milliseconds,
@@ -406,6 +420,7 @@ function evidenceFromRecord(node: GraphNode, symbol: string, asOf: number): Pric
   }
   const distinct = new Map(points.map(point => [canonicalJson({
     price: point.price,
+    observedAt: point.observedAt,
     currency: point.currency,
     availableAt: point.availableAt,
   }), point]))
@@ -456,9 +471,9 @@ function validatedPrices(
   prices: readonly FundPriceInput[],
   asOf: { value: string; milliseconds: number },
   currency: string,
-): Map<string, FundPriceInput> {
+): Map<string, FundPriceInput & { observedAt: string }> {
   if (!Array.isArray(prices)) throw new GraphError('INVALID_FUND_INPUT', 'prices must be an array')
-  const result = new Map<string, FundPriceInput>()
+  const result = new Map<string, FundPriceInput & { observedAt: string }>()
   for (const [index, raw] of prices.entries()) {
     if (!isRecord(raw)) throw new GraphError('INVALID_FUND_INPUT', `prices[${index}] must be an object`)
     const symbol = normalizedSymbol(raw.symbol, `prices[${index}].symbol`)
@@ -485,6 +500,7 @@ function validatedPrices(
     result.set(symbol, {
       symbol,
       price: evidence.price,
+      observedAt: evidence.observedAt,
       availableAt: evidence.availableAt,
       sourceId,
     })
@@ -492,24 +508,23 @@ function validatedPrices(
   return result
 }
 
-function validatedTrades(trades: readonly FundTradeInput[]): Map<string, number> {
+function validatedTrades(trades: readonly FundTradeInput[]): FundTradeInput[] {
   if (!Array.isArray(trades)) throw new GraphError('INVALID_FUND_INPUT', 'trades must be an array')
-  const result = new Map<string, number>()
-  for (const [index, raw] of trades.entries()) {
-    if (!isRecord(raw)) throw new GraphError('INVALID_FUND_INPUT', `trades[${index}] must be an object`)
-    const symbol = normalizedSymbol(raw.symbol, `trades[${index}].symbol`)
-    const quantity = finite(raw.quantity, `trades[${index}].quantity`)
-    if (quantity === 0) throw new GraphError('INVALID_TRADE', `trades[${index}].quantity must be non-zero`)
-    result.set(symbol, (result.get(symbol) ?? 0) + quantity)
-  }
-  return result
-}
-
-function previousLedger(fund: FundView, snapshot: FundSnapshotView | undefined) {
-  const cash = snapshot?.cash ?? fund.initialCash
-  const positions = new Map<string, FundSnapshotPosition>()
-  for (const position of snapshot?.positions ?? []) positions.set(position.symbol, position)
-  return { cash, positions }
+  return Array.from(trades, (raw, index) => {
+    const key = `trades[${index}]`
+    if (!isRecord(raw)) throw new GraphError('INVALID_FUND_INPUT', `${key} must be an object`)
+    const symbol = normalizedSymbol(raw.symbol, `${key}.symbol`)
+    const quantity = finite(raw.quantity, `${key}.quantity`)
+    if (quantity === 0) throw new GraphError('INVALID_TRADE', `${key}.quantity must be non-zero`)
+    const fee = raw.fee === undefined ? 0 : finite(raw.fee, `${key}.fee`, 0)
+    const slippageBps = raw.slippageBps === undefined ? 0 : finite(raw.slippageBps, `${key}.slippageBps`, 0)
+    if (slippageBps >= 10_000 || (raw.executionPrice !== undefined && slippageBps > 0)) {
+      throw new GraphError('INVALID_FUND_INPUT', `${key}.slippageBps must be below 10000 and zero with executionPrice`)
+    }
+    const executionPrice = raw.executionPrice === undefined
+      ? {} : { executionPrice: finite(raw.executionPrice, `${key}.executionPrice`, Number.MIN_VALUE) }
+    return { symbol, quantity, fee, slippageBps, ...executionPrice }
+  })
 }
 
 function buildSnapshot(
@@ -525,37 +540,19 @@ function buildSnapshot(
     throw new GraphError('BEFORE_FUND_START', `asOf ${asOf.value} is before the fund startingAt ${fund.startingAt}`)
   }
   const prices = validatedPrices(nodes, input.prices, asOf, fund.currency)
-  const trades = validatedTrades(input.trades)
-  const ledger = previousLedger(fund, previous)
-  const requiredSymbols = new Set<string>([...ledger.positions.keys(), ...trades.keys()])
-  for (const symbol of requiredSymbols) {
-    if (!prices.has(symbol)) throw new GraphError('MISSING_PRICE', `missing price for held or traded symbol ${symbol}`)
-  }
-
-  let cash = ledger.cash
-  for (const [symbol, quantity] of trades) {
-    const price = prices.get(symbol)?.price
-    if (price === undefined) throw new GraphError('MISSING_PRICE', `missing price for traded symbol ${symbol}`)
-    cash -= quantity * price
-    const position = ledger.positions.get(symbol)
-    const nextQuantity = (position?.quantity ?? 0) + quantity
-    if (nextQuantity < 0) {
-      throw new GraphError('INSUFFICIENT_POSITION', `trade would short ${symbol}: resulting quantity ${nextQuantity}`)
+  const maxPriceAgeMs = input.maxPriceAgeMs === undefined ? null : finite(input.maxPriceAgeMs, 'maxPriceAgeMs', 0)
+  const marks = [...prices.values()].sort((a, b) => a.symbol.localeCompare(b.symbol)).map(mark => {
+    const ageMs = asOf.milliseconds - Date.parse(mark.observedAt)
+    if (maxPriceAgeMs !== null && ageMs > maxPriceAgeMs) {
+      throw new GraphError('STALE_PRICE', `${mark.symbol} mark is ${ageMs} ms old, above ${maxPriceAgeMs} ms`)
     }
-    if (nextQuantity === 0) ledger.positions.delete(symbol)
-    else ledger.positions.set(symbol, { symbol, quantity: nextQuantity, price, value: nextQuantity * price })
-  }
-  if (cash < 0) throw new GraphError('INSUFFICIENT_CASH', `advance requires ${Math.abs(cash)} more ${fund.currency}`)
-
-  const positions = [...ledger.positions.keys()].sort().map(symbol => {
-    const position = ledger.positions.get(symbol) as FundSnapshotPosition
-    const price = prices.get(symbol)?.price
-    if (price === undefined) throw new GraphError('MISSING_PRICE', `missing price for held symbol ${symbol}`)
-    return { symbol, quantity: position.quantity, price, value: position.quantity * price }
+    return { ...mark, ageMs }
   })
-  const nav = cash + positions.reduce((total, position) => total + position.value, 0)
-  if (!Number.isFinite(cash) || !Number.isFinite(nav) || positions.some(position => !Number.isFinite(position.quantity) || !Number.isFinite(position.value))) {
-    throw new GraphError('INVALID_FUND_INPUT', 'ledger calculation exceeds the supported finite numeric range')
+  const ledger = executeFundLedger(fund, previous, prices, validatedTrades(input.trades))
+  const { cash, nav, positions } = ledger
+  const executionPolicy = {
+    currency: fund.currency, currencyConversion: false, shortSelling: false, corporateActions: false,
+    netting: false, maxPriceAgeMs, valuation: 'source mark', purpose: 'paper ledger only',
   }
   const sourceIds = [...new Set([...prices.values()].map(price => price.sourceId))].sort()
   if (input.summary !== undefined && typeof input.summary !== 'string') {
@@ -563,52 +560,22 @@ function buildSnapshot(
   }
   const summary = input.summary ?? ''
   const id = `session:fund-snapshot:${hashId({ fundId: fund.id, asOf: asOf.value })}`
-  const metadata: JsonObject = {
-    type: 'fund-snapshot',
-    fundId: fund.id,
-    asOf: asOf.value,
-    nav,
-    cash,
-    positions,
-    sourceIds,
-    summary,
-    references: [fund.id, ...sourceIds],
-  }
+  const details = { fundId: fund.id, asOf: asOf.value, sourceIds, summary }
+  const content = { ...details, ...ledger, marks, executionPolicy }
+  const metadata: JsonObject = { ...content, type: 'fund-snapshot', references: [fund.id, ...sourceIds] }
   return {
     node: {
       id,
       kind: 'session' as const,
       title: `${fund.title} snapshot ${asOf.value}`,
-      content: canonicalJson({
-        fundId: fund.id,
-        asOf: asOf.value,
-        nav,
-        cash,
-        positions,
-        sourceIds,
-        summary,
-      }),
+      content: canonicalJson(content),
       metadata,
     } satisfies GraphPlanNode,
-    view: {
-      id,
-      fundId: fund.id,
-      asOf: asOf.value,
-      nav,
-      cash,
-      positions,
-      sourceIds,
-      summary,
-      metadata,
-    } satisfies FundSnapshotView,
+    view: { id, ...details, nav, cash, positions, metadata } satisfies FundSnapshotView,
   }
 }
 
-/**
- * Same-asOf replay equivalence uses the materialized ledger result, summary,
- * and source IDs. Trade ordering and decomposition may differ when they
- * normalize to the same result.
- */
+/** Retrying the same point must preserve both balances and execution history. */
 function sameSnapshot(left: FundSnapshotView, right: FundSnapshotView): boolean {
   return left.id === right.id
     && left.fundId === right.fundId
@@ -617,6 +584,7 @@ function sameSnapshot(left: FundSnapshotView, right: FundSnapshotView): boolean 
     && left.cash === right.cash
     && canonicalJson(left.positions as unknown as JsonValue) === canonicalJson(right.positions as unknown as JsonValue)
     && left.summary === right.summary
+    && sameFundExecution(left, right)
     && canonicalJson(left.sourceIds as unknown as JsonValue) === canonicalJson(right.sourceIds as unknown as JsonValue)
 }
 
