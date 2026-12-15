@@ -122,6 +122,28 @@ describe('deepseek-harness-finance-plugin host plugin', () => {
     expect(bad?.error?.code).toBe('MISSING_NODE')
   })
 
+  it('runs a read-only backtest through the finance_model tool and both slash command forms', async () => {
+    const { app, tools, runCommand } = await compose({ autoIndexSkills: false })
+    const input = {
+      instrumentId: 'instrument:demo', currency: 'USD', initialCash: 1000, asOf: '2026-01-09T21:00:00Z',
+      feeBps: 0, slippageBps: 0, strategy: 'buy-and-hold', priceBasis: 'raw-with-events',
+      bars: [5, 6, 7].map(day => {
+        const at = `2026-01-0${day}T21:00:00Z`
+        return { at, availableAt: at, close: day === 7 ? 110 : 100, dividend: 0, splitRatio: 1, delisted: false }
+      }),
+    }
+    const response = await tools.get('finance_model')?.execute({ action: 'backtest', input }, { signal: new AbortController().signal } as never)
+    expect(response).toMatchObject({ ok: true, revision: 0, result: { finalNav: 1100 } })
+    const command = await runCommand(`/finance backtest ${JSON.stringify(input)}`)
+    expect(command?.kind).toBe('success')
+    expect(JSON.parse(command!.text!)).toEqual((response as { result: unknown }).result)
+    const json = await runCommand(`/finance ${JSON.stringify({ op: 'model.backtest', input })}`)
+    expect(JSON.parse(json!.text!)).toEqual(response)
+    const invalid = await runCommand('/finance backtest {}')
+    expect(invalid).toMatchObject({ kind: 'error', text: expect.stringContaining('INVALID_BACKTEST') })
+    expect(await app.researchGraph.currentRevision()).toBe(0)
+  })
+
   it('executes finance_ingest and the new human /finance ingestion command', async () => {
     const { app, tools, runCommand } = await compose({ autoIndexSkills: false })
     const source = {

@@ -153,7 +153,8 @@ describe('FinanceService local host integration', () => {
     expect(instrument?.metadata).toMatchObject({ provider: 'fixture.external', asOf: at, availableAt: at, fetchedAt: at, runId: 'market-1' })
     expect(instrument?.metadata.contentHash).toMatch(/^sha256:/)
     expect(instrument?.metadata.marketData).toMatchObject({ price: 123.45 })
-    expect(FINANCE_OPS).toHaveLength(28)
+    expect(FINANCE_OPS).toHaveLength(29)
+    expect(FINANCE_OPS).toContain('model.backtest')
     expect(FINANCE_OPS).toEqual(expect.arrayContaining(['fund.state', 'fund.configure', 'fund.researcher', 'fund.advance']))
   })
 

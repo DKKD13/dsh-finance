@@ -4,6 +4,7 @@ import type { EdgeInput, GraphNode, JsonValue, NodeKind } from '../graph.ts'
 import type { GraphPlan, GraphPlanNode } from '../plan.ts'
 import type { ResearchGraphService } from '../service.ts'
 import { researchArtifactPlan } from './artifacts.ts'
+import { calculateBacktest } from './backtest.ts'
 import { hashText, importCaptures } from './capture.ts'
 import { normalizeClipperBundle } from './clipper.ts'
 import { compilationStatus, finalizeCompilationPlan, prepareCompilationCandidates } from './compile.ts'
@@ -293,6 +294,11 @@ export class FinanceService extends Service {
       edges: [{ from: id, to: input.instrument.id, kind: 'values', metadata: { runId: metadata.runId, contentHash: metadata.contentHash } }],
     }, 'finance.model.comps', `comps valuation for ${input.instrument.id}`)
     return { revision: applied.revision, changed: applied.result.changed, valuationId: id, result }
+  }
+
+  async backtest(input: JsonObject) {
+    const result = calculateBacktest(input)
+    return { revision: await this.graph.currentRevision(), result }
   }
 
   async portfolio(input: PortfolioInput) {

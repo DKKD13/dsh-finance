@@ -1,6 +1,6 @@
 ---
 name: portfolio-allocation
-description: Use for portfolio snapshot, allocation exposure and valuation scenario research. Uses finance_market_data, finance_model portfolio/dcf/comps and research_graph_*; never places orders or fabricates unsupported backtests.
+description: Use for portfolio snapshot, allocation exposure and valuation scenario research. Uses finance_market_data, finance_model portfolio/dcf/comps/backtest and research_graph_*; never places orders or fabricates unsupported backtests.
 ---
 
 # Portfolio Allocation
@@ -9,7 +9,7 @@ description: Use for portfolio snapshot, allocation exposure and valuation scena
 
 - 人力资本是隐形暴露，组合分析不能只看单个 ticker。
 - 只输出研究情景、风险与待验证事项，**绝不生成或执行订单**。
-- 不伪造模型能力：当前 `finance_model` 的既定 action 为 dcf/comps/portfolio；Black-Litterman、Kelly、风险平价和历史回测没有受支持 action 时明确标为未执行，不另写引擎。
+- 不伪造模型能力：当前 `finance_model` 支持 dcf、comps、portfolio 和单标的 backtest。Black-Litterman、Kelly 和风险平价未实现，标为未执行。
 
 ## 1. 投资者与组合快照
 
@@ -27,7 +27,7 @@ Alpha 衰减与复核周期参考 `../_investment-philosophy.md` §1，但历史
 
 ## 3. 组合与估值情景
 
-调用 `finance_model` 的 `portfolio`，提交 point-in-time positions、直接 FX 快照和统一 metadata，取得权重、原币/基准币价值、未实现盈亏与 HHI 等输出，并由工具原子写入 holds/exposure_to。不要请求不存在的 BL/Kelly/backtest action。
+调用 `finance_model` 的 `portfolio`，提交 point-in-time positions、FX 快照和统一 metadata，取得权重、原币/基准币价值、未实现盈亏与 HHI 等输出，并由工具原子写入 holds/exposure_to。
 
 估值情景只调用 dcf/comps。WACC 等假设若模型只接受为输入，就明确标为假设而非模型推导；任何不受支持的优化或回测均不执行、不心算。
 
@@ -35,7 +35,7 @@ Alpha 衰减与复核周期参考 `../_investment-philosophy.md` §1，但历史
 
 按用户规则检查单标的、行业、地区、币种、共同驱动和流动性暴露。现金缓冲与人力资本作为风险背景，不假定普适比例。风险触发器只表示“需要复核/补证据/重新估值”，不会自动减仓、清仓或执行再平衡。
 
-若未来需要使用历史回测，必须先有受支持的确定性 point-in-time 工具，并保证成分、财报、共识按当时 availableAt 可见，计入退市、费用和复权；当前没有该能力时直接报告限制。
+需要历史回测时，按 `../../docs/guides/backtest.md` 复核单标的行情、当时可得时间、分红、拆股、退市和费用，再调用 `finance_model` 的 `backtest`。只支持买入持有及单期动量。不得把当前样本当成历史市场成分或用模拟基金净值替代策略检验。
 
 ## 5. 研究情景交付
 
@@ -52,7 +52,7 @@ Alpha 衰减与复核周期参考 `../_investment-philosophy.md` §1，但历史
 | 错误 | 正确做法 |
 |---|---|
 | 把配置输出当订单 | 仅作为带不确定性的研究情景 |
-| 请求不存在的 BL/Kelly/回测 action | 报告未执行与能力缺口 |
+| 请求 BL、Kelly 或多资产策略回测 | 报告未执行与能力缺口 |
 | 心算权重或估值 | 只使用 finance_model 的受支持 action |
 | 用当前修订数据回填历史 | 按 availableAt 重放；无 point-in-time 数据则停止 |
 | 风险触发即自动交易 | 只触发复核，由用户另行决定 |
