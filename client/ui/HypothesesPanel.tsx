@@ -123,6 +123,7 @@ function EvidenceAction({ research, t, nodes, hypotheses }: {
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (action.mode === 'create') {
+      if (!criteria.trim()) return
       void research.createHypothesis({
         kind,
         stance,
@@ -158,7 +159,7 @@ function EvidenceAction({ research, t, nodes, hypotheses }: {
             <Field label={t('hypotheses.confidence')} hint={t('hypotheses.metricHint')}><input type="number" min="0" max="1" step="0.01" value={confidence} onChange={event => { setConfidence(event.target.value) }} /></Field>
           </div>
           <Field label={t('hypotheses.thesis')}><textarea required rows={3} value={thesis} onChange={event => { setThesis(event.target.value) }} /></Field>
-          <Field label={t('hypotheses.killCriteria')} hint={t('hypotheses.killCriteriaHint')}><textarea rows={3} value={criteria} onChange={event => { setCriteria(event.target.value) }} /></Field>
+          <Field label={t('hypotheses.killCriteria')} hint={t('hypotheses.killCriteriaHint')}><textarea required rows={3} value={criteria} onChange={event => { setCriteria(event.target.value) }} /></Field>
         </> : <Field label={t('hypotheses.linkTarget')}><select required value={hypothesisId} onChange={event => { setHypothesisId(event.target.value) }}><option value="" disabled>{t('hypotheses.selectTarget')}</option>{hypotheses.map(node => <option value={node.id} key={node.id}>{node.title} ({node.id})</option>)}</select></Field>}
         <div className="rg-finance-fields-inline">
           <Field label={t('hypotheses.evidenceDirection')}><select value={direction} onChange={event => { setDirection(event.target.value as 'supports' | 'contradicts') }}><option value="supports">{t('edge.supports')}</option><option value="contradicts">{t('edge.contradicts')}</option></select></Field>
@@ -166,7 +167,7 @@ function EvidenceAction({ research, t, nodes, hypotheses }: {
           <Field label={t('hypotheses.independence')} hint={t('hypotheses.metricHint')}><input type="number" min="0" max="1" step="0.01" value={independence} onChange={event => { setIndependence(event.target.value) }} /></Field>
         </div>
         {state.mutation.error !== null && <p className="rg-finance-form-error" role="alert">{state.mutation.error.code}: {state.mutation.error.message}</p>}
-        <div className="rg-finance-form-actions"><button type="submit" className="rg-btn" data-primary disabled={busy || action.mode === 'link' && hypothesisId.length === 0}>{t(`hypotheses.action.submit.${action.mode}`)}</button></div>
+        <div className="rg-finance-form-actions"><button type="submit" className="rg-btn" data-primary disabled={busy || (action.mode === 'create' ? !criteria.trim() : hypothesisId.length === 0)}>{t(`hypotheses.action.submit.${action.mode}`)}</button></div>
       </form>
     </section>
   )
