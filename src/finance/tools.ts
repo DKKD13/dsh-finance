@@ -118,7 +118,7 @@ export function registerFinanceTools(ctx: Context, finance: FinanceService): voi
   )
   register(
     'finance_virtual_fund',
-    'Read authoritative fund graph nodes, configure a paper-simulation fund or researcher, or commit a price-backed ledger advance. This tool stores host session/schedule references; it does not create schedules or place broker orders.',
+    'Read authoritative fund graph nodes, configure a paper-simulation fund or researcher, or commit a price-backed ledger advance. Advance trades are sequential. Optional fee and executionPrice or simulated slippageBps per trade, maxPriceAgeMs per advance. Single currency, long-only paper NAV, no corporate actions or strategy backtest. This tool stores host session/schedule references; it does not create schedules or place broker orders.',
     ['state', 'configure', 'researcher', 'advance'],
     args => ({
       op: args.action === 'state'
