@@ -51,12 +51,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
+const legacyHistoryAdjustment = 'provider adjustedClose and unadjusted OHLC retained separately'
+export const yahooHistoryAdjustment = `${legacyHistoryAdjustment}; adjustedClose may be retrospective`
+
 /** Identify Yahoo history using only lineage already persisted on source and raw nodes. */
 export function isYahooHistoryNode(node: GraphNode): boolean {
   if (node.metadata.provider !== 'yahoo') return false
   const provenance = record(node.metadata.provenance)
   if (provenance?.endpoint !== 'v8/finance/chart') return false
-  const historyMarker = provenance.adjustment === 'provider adjustedClose and unadjusted OHLC retained separately'
+  const historyMarker = provenance.adjustment === legacyHistoryAdjustment || provenance.adjustment === yahooHistoryAdjustment
   return historyMarker && (node.kind === 'source' || (node.kind === 'raw' && Array.isArray(record(node.metadata.data)?.bars)))
 }
 
@@ -65,7 +68,10 @@ export function effectiveAvailableAt(node: GraphNode): { value: string; millisec
   const availableAt = node.metadata.availableAt
   if (typeof availableAt !== 'string' || !Number.isFinite(Date.parse(availableAt))) return undefined
   const availableMilliseconds = Date.parse(availableAt)
-  if (!isYahooHistoryNode(node)) return { value: new Date(availableMilliseconds).toISOString(), milliseconds: availableMilliseconds }
+  const observationOnly = (node.kind === 'source' || node.kind === 'raw')
+    && (node.metadata.provider === 'openbb'
+      || (node.metadata.provider === 'sec' && record(node.metadata.provenance)?.tickerMapping !== 'explicit-cik'))
+  if (!isYahooHistoryNode(node) && !observationOnly) return { value: new Date(availableMilliseconds).toISOString(), milliseconds: availableMilliseconds }
   const fetchedAt = node.metadata.fetchedAt
   if (typeof fetchedAt !== 'string' || !Number.isFinite(Date.parse(fetchedAt))) return undefined
   const milliseconds = Math.max(availableMilliseconds, Date.parse(fetchedAt))
