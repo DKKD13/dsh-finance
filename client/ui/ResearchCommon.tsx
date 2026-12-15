@@ -7,6 +7,12 @@ export function useResearch(store: ResearchStore): ResearchState {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
 }
 
+export function EvidenceNotice({ zh }: { readonly zh: boolean }) {
+  return <p className="rg-finance-block-description" role="note">{zh
+    ? '请核对原文和引用，确认报告期间、统计口径和因果判断。AI 可能误读材料。'
+    : 'Check the original sources and citations for dates, definitions and causal claims. AI can misread evidence.'}</p>
+}
+
 export function ResearchRuns({ store, t, kind, sourceId, hypothesisId, onOpenArtifact }: {
   readonly store: ResearchStore
   readonly t: Translate
@@ -45,6 +51,7 @@ function ResearchRun({ operation, store, t, onOpenArtifact }: {
       <p>{t(`research.statusDetail.${operation.status}`, { count: operation.artifactIds.length })}</p>
       {operation.sessionId !== null && <span className="rg-research-session">Session <code>{operation.sessionId}</code></span>}
       {operation.error !== null && <p className="rg-research-run-error" role="alert">{operation.error.code}: {operation.error.message}</p>}
+      {operation.artifactIds.length > 0 && <EvidenceNotice zh={t('reports.title') === '历史研究'} />}
       {operation.artifactIds.length > 0 && <div className="rg-research-artifacts">{operation.artifactIds.map(id => <button type="button" className="rg-chip" key={id} onClick={() => { onOpenArtifact(id) }}>{id}</button>)}</div>}
     </article>
   )

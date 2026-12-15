@@ -192,14 +192,16 @@ function storedHistory(nodes: readonly GraphNode[]): ReadonlyMap<string, StoredH
     const symbol = textValue(data?.symbol)?.toUpperCase()
     if (!symbol || !Array.isArray(data?.bars) || data.bars.length < 2) continue
     const points: { time: number; close: number }[] = []
-    for (const value of data.bars) {
+    const completed = data.bars.filter(value => record(value)?.incomplete !== true)
+    if (completed.length < 2) continue
+    for (const value of completed) {
       const bar = record(value)
       const time = validTimestamp(bar?.timestamp)
       const close = numeric(bar?.close)
       if (time === null || close === null || close <= 0 || (points.length > 0 && Date.parse(time) <= points[points.length - 1]!.time)) break
       points.push({ time: Date.parse(time), close })
     }
-    if (points.length !== data.bars.length) continue
+    if (points.length !== completed.length) continue
     const existing = histories.get(symbol)
     if (existing === undefined || points[points.length - 1]!.time > existing.points[existing.points.length - 1]!.time) {
       histories.set(symbol, { sourceId, currency: textValue(data.currency), points })
@@ -266,7 +268,7 @@ export function DiscoveryPanel({ kind, nodes, demo, locale, onOpenSymbol, onOpen
       : demo ? kind === 'crypto' ? CRYPTO : STOCKS : discoveryRecords(nodes, kind === 'crypto')
     if (demo) return base
     const projected = base.map(asset => {
-      if (asset.price !== null || asset.change !== null) return asset
+      if (asset.price !== null) return asset
       const evidence = quoteEvidence.get(asset.symbol.toUpperCase())
       return evidence === undefined ? asset : { ...asset, name: evidence.name ?? asset.name, price: evidence.price, change: evidence.change }
     })
@@ -323,8 +325,7 @@ export function DiscoveryPanel({ kind, nodes, demo, locale, onOpenSymbol, onOpen
     if (demo) return undefined
     if (asset.node === undefined) return quoteEvidence.get(asset.symbol.toUpperCase())
     const directPrice = numeric(asset.node.metadata.regularMarketPrice ?? asset.node.metadata.price)
-    const directChange = numeric(asset.node.metadata.changePercent)
-    return directPrice === null && directChange === null ? quoteEvidence.get(asset.symbol.toUpperCase()) : undefined
+    return directPrice === null ? quoteEvidence.get(asset.symbol.toUpperCase()) : undefined
   }
   const historyFor = (asset: DiscoveryAsset) => {
     const quote = quoteFor(asset)

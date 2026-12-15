@@ -217,6 +217,15 @@ describe('discovery watchlist and sector heatmap', () => {
     expect(html).toContain('data-quote-source-id="source:newer"')
   })
 
+  it('fills a missing price from one complete low-priced quote even when an unrelated change is present', () => {
+    const asset = node('instrument', 'instrument:micro', 'Micro', { symbol: 'MICRO', watchlist: true, changePercent: 99 })
+    const quote = yahooQuote('MICRO', 'source:micro', 0.000012, { regularMarketTime: '2026-10-30T20:00:01.000Z', currency: 'USD', regularMarketChangePercent: -2 })
+    const html = render('watchlist', { nodes: [asset, ...quote] })
+    expect(html).toContain('0.000012')
+    expect(html).toContain('-2.00%')
+    expect(html).not.toContain('99.00%')
+  })
+
   it('keeps direct instrument values authoritative and accepts non-USD stored quotes', () => {
     const direct = node('instrument', 'instrument:direct', 'Direct Quote', { symbol: 'DIRECT', watchlist: true, regularMarketPrice: 12, changePercent: 1.5 })
     const directQuote = yahooQuote('DIRECT', 'source:ignored', 99, { regularMarketTime: '2026-10-30T20:00:01.000Z', currency: 'USD' })
@@ -391,12 +400,12 @@ describe('discovery watchlist and sector heatmap', () => {
     expect(html).not.toContain('<polygon')
   })
 
-  it.each(['missing-source', 'null-close', 'duplicate-time', 'future-bar', 'wrong-currency'])('does not draw misleading live history: %s', invalid => {
+  it.each(['missing-source', 'null-close', 'duplicate-time', 'future-bar', 'wrong-currency', 'incomplete'])('does not draw misleading live history: %s', invalid => {
     const records = yahooQuote('AAPL', 'source:quote', 30, { regularMarketTime: '2026-10-02T00:00:00Z', currency: 'USD' })
     if (invalid !== 'missing-source') records.push(node('source', 'source:history', 'Stored historical prices', { provider: 'yahoo' }))
     records.push(node('raw', 'raw:history', 'Stored history raw', { provider: 'yahoo', sourceId: 'source:history', data: { symbol: 'AAPL', currency: invalid === 'wrong-currency' ? 'EUR' : 'USD', bars: [
       { timestamp: '2026-10-01T00:00:00Z', close: 10 },
-      { timestamp: invalid === 'duplicate-time' ? '2026-10-01T00:00:00Z' : invalid === 'future-bar' ? '2026-10-03T00:00:00Z' : '2026-10-02T00:00:00Z', close: invalid === 'null-close' ? null : 30 },
+      { timestamp: invalid === 'duplicate-time' ? '2026-10-01T00:00:00Z' : invalid === 'future-bar' ? '2026-10-03T00:00:00Z' : '2026-10-02T00:00:00Z', close: invalid === 'null-close' ? null : 30, incomplete: invalid === 'incomplete' },
     ] } }))
     const html = render('market', { nodes: records })
     expect(html).not.toContain('<polyline')

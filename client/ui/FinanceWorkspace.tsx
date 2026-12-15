@@ -64,7 +64,8 @@ export function FinanceWorkspace({ store, t, nodes, edges, research, conversatio
 }) {
   const state = useFinance(store)
   const readFundState = useCallback((fundId?: string, knownRevision?: number) => store.readFundState(fundId, knownRevision), [store])
-  const readSchedules = useCallback((sessionId: string) => store.readSchedules(sessionId), [store])
+  const readSchedules = useCallback((sessionId: string, scheduleId: string) => store.readSchedules(sessionId, scheduleId), [store])
+  const pauseSchedule = useCallback((sessionId: string, scheduleId: string) => store.pauseSchedule(sessionId, scheduleId), [store])
   const assetPage = state.section === 'market'
   const marketGroup = MARKET_SECTIONS.includes(state.section)
   const primarySection = marketGroup || state.section === 'market' ? 'markets' : state.section === 'apps' ? 'overview' : state.section === 'portfolio' ? 'virtual-fund' : state.section
@@ -107,7 +108,7 @@ export function FinanceWorkspace({ store, t, nodes, edges, research, conversatio
     if (demo) return matches
     const quotes = storedQuoteEvidence(nodes)
     return matches.map(asset => {
-      if (asset.price !== null || asset.change !== null) return asset
+      if (asset.price !== null) return asset
       const quote = quotes.get(asset.symbol.toUpperCase())
       return quote === undefined ? asset : { ...asset, price: quote.price, change: quote.change }
     })
@@ -303,7 +304,7 @@ export function FinanceWorkspace({ store, t, nodes, edges, research, conversatio
         {state.phase === 'ready' && state.section === 'hypotheses' && (research !== undefined ? <HypothesesPanel research={research} t={t} nodes={nodes} edges={edges} graphPhase={graphPhase} graphError={graphError} onRefreshGraph={onRefreshGraph} onOpenGraph={onOpenGraph} onOpenReport={openReport} onOpenLibrary={() => { store.setSection('library') }} onResearch={openResearch} /> : <div className="rg-state" role="alert">{t('research.unavailable')}</div>)}
         {state.phase === 'ready' && state.section === 'reports' && (research !== undefined ? <ReportsPanel research={research} t={t} nodes={nodes} edges={edges} graphPhase={graphPhase} graphError={graphError} onRefreshGraph={onRefreshGraph} onOpenGraph={onOpenGraph} onOpenLibrary={openLibrary} onOpenBriefing={() => { store.setSection('briefing') }} conversations={conversations} onResearch={conversations ? seed => { void launch(seed) } : undefined} locale={pageLocale} /> : <div className="rg-state" role="alert">{t('research.unavailable')}</div>)}
         {state.phase === 'ready' && state.section === 'market' && <MarketPanel {...props} onResearch={openResearch} locale={pageLocale} demo={demo} />}
-        {state.phase === 'ready' && (state.section === 'virtual-fund' || state.section === 'portfolio') && <VirtualFundPanel key={state.section} locale={pageLocale} nodes={nodes} readState={readFundState} readSchedules={readSchedules} portfolioContent={<PortfolioPanel {...props} />} initialView={state.section === 'portfolio' ? 'portfolio' : 'office'} onResearch={(question, sessionId) => { if (conversations) void launch({ mode: 'question', question, skillName: 'virtual-fund' }, sessionId); else openResearch(question, 'virtual-fund') }} />}
+        {state.phase === 'ready' && (state.section === 'virtual-fund' || state.section === 'portfolio') && <VirtualFundPanel key={state.section} locale={pageLocale} nodes={nodes} readState={readFundState} readSchedules={readSchedules} pauseSchedule={pauseSchedule} portfolioContent={<PortfolioPanel {...props} />} initialView={state.section === 'portfolio' ? 'portfolio' : 'office'} onResearch={(question, sessionId) => { if (conversations) void launch({ mode: 'question', question, skillName: 'virtual-fund' }, sessionId); else openResearch(question, 'virtual-fund') }} />}
         {state.phase === 'ready' && state.section === 'valuations' && <ValuationsPanel {...props} />}
         {state.phase === 'ready' && state.section === 'predictions' && <PredictionsPanel {...props} onResearch={conversations ? openResearch : undefined} />}
         {state.phase === 'ready' && state.section === 'briefing' && <BriefingPanel {...props} onResearch={conversations ? openResearch : undefined} />}

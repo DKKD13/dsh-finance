@@ -160,15 +160,52 @@ export class FinanceStore {
   }
 
   /** Reconcile displayed coverage with the real tasks in the original Session. */
-  async readSchedules(sessionId: string): Promise<ScheduleListResult> {
+  async readSchedules(sessionId: string, scheduleId?: string): Promise<ScheduleListResult> {
     if (!this.schedules) return { ok: false, error: { code: 'SCHEDULE_UNAVAILABLE', message: 'The host schedule reader is unavailable.' } }
     try {
+      if (scheduleId && this.schedules.view) {
+        const response = await this.schedules.view({ id: scheduleId })
+        if (!response.ok) return response
+        const task = response.value
+        if ('code' in task) return task.code === 'schedule_not_found'
+          ? { ok: true, value: [] }
+          : { ok: false, error: { code: task.code, message: 'Unable to read schedule.' } }
+        if (!sessionId.trim() || task.id !== scheduleId || task.target?.kind !== 'session' || task.target.sessionId !== sessionId) {
+          return { ok: false, error: { code: 'SCHEDULE_MISMATCH', message: 'The schedule does not target this session.' } }
+        }
+        return { ok: true, value: [task] }
+      }
       const response = await this.schedules.list({ sessionId })
       if (!response.ok) return response
       if ('code' in response.value) return { ok: false, error: response.value }
+      if (!Array.isArray(response.value)) return { ok: false, error: { code: 'SCHEDULE_UNAVAILABLE', message: 'Unknown schedule response.' } }
       return { ok: true, value: response.value }
     } catch (error) {
       return { ok: false, error: { code: 'SCHEDULE_UNAVAILABLE', message: error instanceof Error ? error.message : String(error) } }
+    }
+  }
+
+  /** Never emulate pause by deleting a reminder or toggling the graph's enabled flag. */
+  async pauseSchedule(sessionId: string, scheduleId: string): Promise<ScheduleListResult> {
+    const remote = this.schedules
+    const failure = (code: string): ScheduleListResult => ({ ok: false, error: { code, message: 'Coverage pause was not confirmed.' } })
+    if (!remote?.view || !remote.edit || !sessionId.trim() || !scheduleId.trim()) return failure('PAUSE_UNAVAILABLE')
+    const before = await this.readSchedules(sessionId, scheduleId)
+    if (!before.ok) return before
+    const task = before.value[0]
+    if (this.schedules !== remote || task?.status !== 'active' || !['every', 'daily', 'weekly', 'cron', 'rrule'].includes(task.kind)) {
+      return failure('SCHEDULE_NOT_ACTIVE')
+    }
+    try {
+      const result = await remote.edit({ id: scheduleId, action: 'update', patch: { active: false }, expectedUpdatedAt: task.updatedAt ?? null })
+      if (!result.ok) return result
+      if ('code' in result.value) return failure(result.value.code)
+      if (this.schedules !== remote || result.value.id !== scheduleId) return failure('SCHEDULE_MISMATCH')
+      const after = await this.readSchedules(sessionId, scheduleId)
+      if (!after.ok) return after
+      return this.schedules === remote && after.value[0]?.status === 'paused' ? after : failure('PAUSE_UNVERIFIED')
+    } catch {
+      return failure('PAUSE_UNVERIFIED')
     }
   }
 

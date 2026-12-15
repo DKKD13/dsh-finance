@@ -74,7 +74,7 @@ export function readMarketHistory(value: unknown): MarketHistory {
   const bars = (source.bars as unknown[]).flatMap(entry => {
     const bar = record(entry)
     const timestamp = text(bar?.timestamp)
-    if (bar === undefined || timestamp === null || !Number.isFinite(Date.parse(timestamp))) return []
+    if (bar === undefined || bar.incomplete === true || timestamp === null || !Number.isFinite(Date.parse(timestamp))) return []
     return [{
       timestamp,
       open: finite(bar.open),
