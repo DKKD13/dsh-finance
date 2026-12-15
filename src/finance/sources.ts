@@ -5,7 +5,9 @@ import type { JsonValue } from '../graph.ts'
 import { canonicalHttpUrl, SafeHttp } from './http.ts'
 import type { FetchLike, LookupLike } from './http.ts'
 import { parseFeed, parseOpml } from './feeds.ts'
-import { canonicalJson, hashId, jsonObject, timestamp } from './metadata.ts'
+import { canonicalJson, hashId, jsonObject, timestamp, yahooHistoryAdjustment } from './metadata.ts'
+import { secFilings } from './sec-filings.ts'
+import { yahooHistory } from './yahoo-history.ts'
 import type {
   FinanceConnectorConfig,
   JsonObject,
@@ -115,32 +117,6 @@ function validLimit(value: unknown, fallback: number, maximum: number): number {
     throw new GraphError('INVALID_REQUEST', `limit must be an integer between 1 and ${maximum}`)
   }
   return value as number
-}
-
-function latestTimestamp(value: unknown, fields: ReadonlySet<string>): string | undefined {
-  let latest = Number.NEGATIVE_INFINITY
-  const stack: unknown[] = [value]
-  let visited = 0
-  while (stack.length > 0 && visited < 500_000) {
-    const current = stack.pop()
-    visited += 1
-    if (Array.isArray(current)) {
-      stack.push(...current)
-      continue
-    }
-    const object = record(current)
-    if (object === undefined) continue
-    for (const [key, entry] of Object.entries(object)) {
-      if (fields.has(key.toLowerCase()) && typeof entry === 'string') {
-        const parsed = Date.parse(entry)
-        if (Number.isFinite(parsed)) latest = Math.max(latest, parsed)
-      } else if (fields.has(key.toLowerCase()) && typeof entry === 'number' && Number.isFinite(entry) && entry > 0) {
-        const parsed = entry >= 1_000_000_000_000 ? entry : entry * 1000
-        if (Number.isFinite(Date.parse(new Date(parsed).toISOString()))) latest = Math.max(latest, parsed)
-      } else if (typeof entry === 'object' && entry !== null) stack.push(entry)
-    }
-  }
-  return Number.isFinite(latest) ? new Date(latest).toISOString() : undefined
 }
 
 function normalizeError(error: unknown, source: string, index?: number): SourceFailure {
@@ -350,7 +326,7 @@ export class FinanceDataPlane {
     const source = requiredString(request.source, 'source').toLowerCase()
     switch (source) {
       case 'yahoo': return { items: [await this.yahoo(request, context)], errors: [] }
-      case 'sec': return { items: [await this.sec(request, context)], errors: [] }
+      case 'sec': return { items: await this.sec(request, context), errors: [] }
       case 'openbb': return { items: [await this.openbb(request, context)], errors: [] }
       case 'alphasift':
       case 'alpha-sift': return { items: [await this.alphaSift(request, context)], errors: [] }
@@ -384,18 +360,8 @@ export class FinanceDataPlane {
       const indicators = record(result.indicators)
       const quote = record(Array.isArray(indicators?.quote) ? indicators.quote[0] : undefined) ?? {}
       const adjusted = record(Array.isArray(indicators?.adjclose) ? indicators.adjclose[0] : undefined) ?? {}
-      const bars = times.map((time, index) => ({
-        timestamp: secondsTimestamp(time),
-        open: Array.isArray(quote.open) ? quote.open[index] ?? null : null,
-        high: Array.isArray(quote.high) ? quote.high[index] ?? null : null,
-        low: Array.isArray(quote.low) ? quote.low[index] ?? null : null,
-        close: Array.isArray(quote.close) ? quote.close[index] ?? null : null,
-        volume: Array.isArray(quote.volume) ? quote.volume[index] ?? null : null,
-        adjustedClose: Array.isArray(adjusted.adjclose) ? adjusted.adjclose[index] ?? null : null,
-      })).filter(bar => bar.timestamp !== undefined
-        && (start === undefined || Date.parse(bar.timestamp) >= start)
-        && (end === undefined || Date.parse(bar.timestamp) < end))
-      if (bars.length === 0) throw new GraphError('UNAVAILABLE', 'Yahoo history returned no timestamped bars')
+      const interval = request.interval ?? '1d'
+      const { bars, excludedBars } = yahooHistory({ times, quote, adjusted, interval, fetchedAt: context.fetchedAt, start, end })
       return structuredItem({
         provider: 'yahoo', canonicalUrl: payload.finalUrl, title: `${String(meta.symbol ?? symbol)} historical prices`,
         data: { symbol: meta.symbol ?? symbol, currency: meta.currency ?? null, exchangeName: meta.exchangeName ?? null, bars },
@@ -406,7 +372,8 @@ export class FinanceDataPlane {
           publicationAt: null,
           availableAtBasis: 'observation of the returned payload; historical publication is not established',
           barTimestampBasis: 'Yahoo timestamp is the bar start',
-          adjustment: 'provider adjustedClose and unadjusted OHLC retained separately; adjustedClose may be retrospective',
+          adjustment: yahooHistoryAdjustment, interval, excludedBars,
+          incompleteBasis: 'incomplete=true until a full interval has elapsed from the bar start; no exchange calendar assumed',
         },
       })
     }
@@ -449,7 +416,7 @@ export class FinanceDataPlane {
     return String(match.cik_str).padStart(10, '0')
   }
 
-  private async sec(request: SourceFetchRequest, context: FetchContext): Promise<SourceItem> {
+  private async sec(request: SourceFetchRequest, context: FetchContext): Promise<SourceItem[]> {
     const kind = request.kind ?? 'ticker'
     if (kind === 'ticker') {
       const { payload, entries } = await this.secTickerData()
@@ -457,13 +424,18 @@ export class FinanceDataPlane {
       const limit = validLimit(request.limit, 50, 500)
       const matches = entries.filter(entry => symbol === undefined || (typeof entry.ticker === 'string' && entry.ticker.toUpperCase() === symbol)).slice(0, limit)
       if (symbol !== undefined && matches.length === 0) throw new GraphError('NOT_FOUND', `SEC ticker mapping has no entry for ${symbol}`)
-      return structuredItem({
+      return [structuredItem({
         provider: 'sec', canonicalUrl: payload.finalUrl, title: symbol === undefined ? 'SEC company ticker mapping' : `SEC ticker mapping ${symbol}`,
-        data: matches, availableAt: payload.lastModified ?? undefined, context,
-        provenance: { endpoint: 'files/company_tickers.json', contactConfigured: true },
-      })
+        data: matches, availableAt: context.fetchedAt, context,
+        provenance: { endpoint: 'files/company_tickers.json', contactConfigured: true, tickerMapping: 'current-only',
+          limitation: 'Not a historical universe; delisted or reused symbols require a verified CIK.' },
+      })]
     }
     if (kind !== 'xbrl' && kind !== 'companyfacts') throw new GraphError('INVALID_REQUEST', 'SEC kind must be ticker or xbrl')
+    const currentMapping = request.cik === undefined
+    if (currentMapping && Date.parse(context.asOf) < Date.parse(context.fetchedAt)) {
+      throw new GraphError('HISTORICAL_CIK_REQUIRED', 'Historical SEC requests require a verified cik; current ticker mappings may omit delisted or reused symbols')
+    }
     const cik = await this.secCik(request)
     let url: URL
     if (kind === 'xbrl' && request.fact !== undefined) {
@@ -476,13 +448,22 @@ export class FinanceDataPlane {
     } else url = new URL(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`)
     const payload = await this.http.request(url, { accept: 'application/json', ...this.secHeaders() })
     const data = parseJson(payload.text, 'SEC')
-    const availableAt = latestTimestamp(data, new Set(['filed'])) ?? payload.lastModified ?? undefined
-    const title = record(data)?.entityName
-    return structuredItem({
-      provider: 'sec', canonicalUrl: payload.finalUrl, title: `${typeof title === 'string' ? title : cik} XBRL ${request.fact ?? 'company facts'}`,
-      data, availableAt, context,
-      provenance: { endpoint: request.fact === undefined ? 'api/xbrl/companyfacts' : 'api/xbrl/companyconcept', cik, contactConfigured: true },
-    })
+    const concept = kind === 'xbrl' ? request.fact : undefined
+    const cutoff = Math.min(Date.parse(context.asOf), Date.parse(context.fetchedAt))
+    return secFilings(data, concept, cutoff).map(({ filed, availableAt, data }) => structuredItem({
+      provider: 'sec', canonicalUrl: payload.finalUrl, title: `CIK${cik} XBRL ${concept ?? 'company facts'} filed ${filed}`,
+      // Include the mapping identity in the hash. A prior ticker lookup must
+      // not shadow a later explicit CIK import during content deduplication.
+      data: { ...data, cik, ...(currentMapping ? { symbol: request.symbol } : {}) },
+      availableAt: currentMapping ? filed : availableAt,
+      context: { ...context, asOf: currentMapping ? context.fetchedAt : availableAt },
+      provenance: {
+        endpoint: concept === undefined ? 'api/xbrl/companyfacts' : 'api/xbrl/companyconcept', cik, contactConfigured: true,
+        filed, tickerMapping: currentMapping ? 'current-only' : 'explicit-cik',
+        availableAtBasis: currentMapping ? 'filing date only; current ticker mapping requires fetchedAt as an additional floor'
+          : 'day after filed at 05:00 UTC; intraday publication time not supplied',
+      },
+    }))
   }
 
   private async openbb(request: SourceFetchRequest, context: FetchContext): Promise<SourceItem> {
@@ -502,8 +483,8 @@ export class FinanceDataPlane {
     const data = parseJson(payload.text, 'OpenBB')
     return structuredItem({
       provider: 'openbb', canonicalUrl: payload.finalUrl, title: `OpenBB ${route}`, data,
-      availableAt: latestTimestamp(data, new Set(['date', 'datetime', 'timestamp', 'published_at', 'publishedat', 'updated'])) ?? payload.lastModified ?? undefined,
-      context, provenance: { route, localOnly: true },
+      availableAt: context.fetchedAt, context,
+      provenance: { route, localOnly: true, availableAtBasis: 'observation time; historical values may be revised' },
     })
   }
 
