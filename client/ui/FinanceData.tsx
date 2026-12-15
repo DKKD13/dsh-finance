@@ -3,6 +3,7 @@ import type { JsonValue } from '../../src/graph.ts'
 import type { Translate } from '../store.ts'
 import { readPortfolioReturns } from '../chart-data.ts'
 import { asRecord, displayValue, FinanceEmpty, formatAmount, formatNumber, formatPercent, operationResult, Provenance, ProvenanceList, RawJson } from './FinanceCommon.tsx'
+import { PortfolioAnalysis } from './PortfolioAnalysis.tsx'
 import { AllocationBars, ChartFrame, ReturnSparkline, ScenarioBars, SensitivityMatrix } from './FinanceCharts.tsx'
 import type { ScenarioReference } from './FinanceCharts.tsx'
 
@@ -93,10 +94,20 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
   const positions = (Array.isArray(result.positions) ? result.positions : []).map(asRecord).filter((row): row is Record<string, unknown> => row !== undefined)
   const totals = asRecord(result.totals)
   const concentration = asRecord(result.concentration)
+  const exposure = asRecord(result.exposure)
   const returns = readPortfolioReturns(result)
-  const warnings = Array.isArray(result.warnings) ? result.warnings.filter((entry): entry is string => typeof entry === 'string') : []
+  const notices = Array.isArray(result.notices) ? result.notices.map(asRecord) : []
+  const warnings = (Array.isArray(result.warnings) ? result.warnings : []).flatMap((message, i) => {
+    if (typeof message !== 'string') return []
+    const notice = notices[i]
+    if (!notice || typeof notice.code !== 'string' || notice.message !== message) return [message]
+    const key = `finance.portfolio.notice.${notice.code}`
+    const translated = t(key, asRecord(notice.params))
+    return [translated === key ? message : translated]
+  })
+  const contracts = positions.some(p => p.assetType === 'option' || p.assetType === 'contract')
   const fxRows = positions.map(position => asRecord(position.fx)).filter((row): row is Record<string, unknown> => row !== undefined)
-  const positionLabel = (position: Record<string, unknown>) => instrumentLabels?.get(String(position.instrumentId)) || displayValue(position.instrumentId ?? position.id)
+  const positionLabel = (position: Record<string, unknown>) => instrumentLabels?.get(String(position.instrumentId)) || displayValue(position.instrumentTitle ?? position.instrumentId ?? position.id)
   const weightFormat = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 })
   const allocation = positions.map((position, index) => {
     const original = asRecord(position.original)
@@ -110,21 +121,23 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
       <dl className="rg-finance-summary">
         <div><dt>{t('finance.portfolio.asOf')}</dt><dd>{displayValue(result.asOf)}</dd></div>
         <div><dt>{t('finance.portfolio.baseCurrency')}</dt><dd>{displayValue(result.baseCurrency)}</dd></div>
-        {totals !== undefined && Object.entries(totals).map(([key, entry]) => <div key={key}><dt>{t(`finance.portfolio.${key}`)}</dt><dd>{formatNumber(entry)}</dd></div>)}
+        {totals !== undefined && Object.entries(totals).map(([key, entry]) => <div key={key}><dt>{t(`finance.portfolio.${key === 'marketValue' && result.cashIncluded === true ? 'nav' : key}`)}</dt><dd>{formatNumber(entry)}</dd></div>)}
+        {result.cashIncluded === true && <div><dt>{t('finance.portfolio.cash')}</dt><dd>{formatNumber(result.cash)} · {formatPercent(result.cashWeight)}</dd></div>}
+        {typeof exposure?.grossLeverage === 'number' && <div><dt>{t('finance.portfolio.grossLeverage')}</dt><dd>{formatNumber(exposure.grossLeverage)}×</dd></div>}
       </dl>
       {warnings.length > 0 && <ul className="rg-chart-warnings">{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
       <AllocationBars items={allocation} concentration={concentration} selectedId={selectedPosition} onSelect={setSelectedPosition} t={t} />
       {positions.length > 0 && (
         <div className="rg-finance-table-wrap">
           <table className="rg-finance-table">
-            <thead><tr>{['instrument', 'quantity', 'price', 'currency', 'marketValue', 'baseMarketValue', 'weight', 'unrealizedPnl'].map(label => <th key={label}>{t(`finance.portfolio.columns.${label}`)}</th>)}</tr></thead>
+            <thead><tr>{['instrument', 'quantity', ...(contracts ? ['multiplier'] : []), 'price', 'currency', 'marketValue', 'baseMarketValue', 'weight', 'unrealizedPnl'].map(label => <th key={label}>{t(`finance.portfolio.columns.${label}`)}</th>)}</tr></thead>
             <tbody>{positions.map((position, index) => {
               const original = asRecord(position.original)
               const base = asRecord(position.base)
               const id = String(position.id ?? position.instrumentId ?? index)
               return <tr key={id} data-selected={selectedPosition === id || undefined}>
                 <td><button type="button" className="rg-finance-table-link" aria-pressed={selectedPosition === id} onClick={() => { setSelectedPosition(id) }}>{positionLabel(position)}</button></td>
-                <td>{formatNumber(original?.quantity)}</td><td>{formatNumber(original?.price)}</td><td>{displayValue(position.currency)}</td>
+                <td>{formatNumber(original?.quantity)}</td>{contracts && <td>{formatNumber(position.contractMultiplier)}</td>}<td>{formatNumber(original?.price)}</td><td>{displayValue(position.currency)}</td>
                 <td>{formatNumber(original?.marketValue)}</td><td>{formatNumber(base?.marketValue)}</td>
                 <td>{typeof position.weight === 'number' ? weightFormat.format(position.weight) : '—'}</td>
                 <td>{formatNumber(base?.unrealizedPnl ?? original?.unrealizedPnl)}</td>
@@ -133,6 +146,7 @@ export function PortfolioResult({ value, provenanceValue, instrumentLabels, t }:
           </table>
         </div>
       )}
+      <PortfolioAnalysis result={result} instruments={instrumentLabels} t={t} />
       <section className="rg-finance-subsection"><h4>{t('finance.portfolio.returns')}</h4>
         {returns.length === 0 ? <FinanceEmpty>{t('finance.portfolio.noReturns')}</FinanceEmpty> : <ChartFrame title={t('finance.portfolio.returns')} t={t} table={{ columns: ['timestamp', 'return'], rows: returns.map(point => [point.timestamp, point.value === null ? '—' : String(point.value)]) }}><ReturnSparkline points={returns} t={t} /></ChartFrame>}
       </section>

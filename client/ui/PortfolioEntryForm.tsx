@@ -12,6 +12,7 @@ export function PortfolioEntryForm({ busy, t, onSubmit }: {
 }) {
   const [title, setTitle] = useState(''), [currency, setCurrency] = useState('USD')
   const [asOf, setAsOf] = useState(''), [availableAt, setAvailableAt] = useState('')
+  const [cash, setCash] = useState('')
   const [positions, setPositions] = useState([{ symbol: '', quantity: '', price: '', cost: '' }])
   const patch = (index: number, key: keyof typeof positions[number], value: string) => setPositions(current => current.map((row, i) => i === index ? { ...row, [key]: value } : row))
   const submit = (event: FormEvent) => {
@@ -22,6 +23,7 @@ export function PortfolioEntryForm({ busy, t, onSubmit }: {
     const baseCurrency = currency.trim().toUpperCase()
     void onSubmit({
       portfolio: { id, title: title.trim(), metadata: supplied }, baseCurrency, asOf: cutoff, metadata: supplied, fx: [],
+      ...(cash === '' ? {} : { cash: Number(cash) }),
       positions: positions.map((row, index) => ({ id: `position:${id}:${index}`, quantity: Number(row.quantity), price: Number(row.price), costBasisPerUnit: Number(row.cost), metadata: supplied, instrument: { id: `instrument:manual:${baseCurrency}:${row.symbol.trim().toUpperCase()}`, title: row.symbol.trim().toUpperCase(), symbol: row.symbol.trim().toUpperCase(), currency: baseCurrency, metadata: supplied } })),
     })
   }
@@ -31,9 +33,10 @@ export function PortfolioEntryForm({ busy, t, onSubmit }: {
       <Field label={t('finance.portfolio.baseCurrency')}><input required pattern="[A-Za-z]{3}" maxLength={3} value={currency} onChange={event => setCurrency(event.target.value)} /></Field>
       <Field label={t('finance.portfolio.entry.asOf')}><input type="datetime-local" required value={asOf} onChange={event => setAsOf(event.target.value)} /></Field>
       <Field label={t('finance.portfolio.entry.availableAt')}><input type="datetime-local" required value={availableAt} onChange={event => setAvailableAt(event.target.value)} /></Field>
+      <Field label={t('finance.portfolio.cash')}><input type="number" step="any" value={cash} onChange={event => setCash(event.target.value)} /></Field>
     </div>
     <div className="rg-discovery-table-wrap"><table className="rg-pf-table rg-portfolio-entry-table"><thead><tr>{['symbol', 'quantity', 'price', 'cost'].map(key => <th key={key}>{t(`finance.portfolio.entry.${key}`)}</th>)}<th /></tr></thead><tbody>{positions.map((row, index) => <tr key={index}>
-      {(['symbol', 'quantity', 'price', 'cost'] as const).map(key => <td key={key}><input aria-label={`${t(`finance.portfolio.entry.${key}`)} ${index + 1}`} type={key === 'symbol' ? 'text' : 'number'} required min={key === 'symbol' ? undefined : 0} step={key === 'symbol' ? undefined : 'any'} value={row[key]} onChange={event => patch(index, key, event.target.value)} /></td>)}
+      {(['symbol', 'quantity', 'price', 'cost'] as const).map(key => <td key={key}><input aria-label={`${t(`finance.portfolio.entry.${key}`)} ${index + 1}`} type={key === 'symbol' ? 'text' : 'number'} required min={key === 'price' || key === 'cost' ? 0 : undefined} step={key === 'symbol' ? undefined : 'any'} value={row[key]} onChange={event => patch(index, key, event.target.value)} /></td>)}
       <td><button type="button" className="rg-btn" disabled={positions.length === 1} onClick={() => setPositions(current => current.filter((_, i) => i !== index))}>{t('finance.portfolio.entry.remove')}</button></td>
     </tr>)}</tbody></table></div>
     <p className="rg-finance-block-description">{t('finance.portfolio.entry.hint')}</p>

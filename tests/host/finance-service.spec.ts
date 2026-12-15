@@ -194,6 +194,16 @@ describe('FinanceService local host integration', () => {
     expect(await graph.currentRevision()).toBe(1)
   })
 
+  it('rejects conflicting definitions of the same portfolio instrument atomically', async () => {
+    const { finance, graph } = await setup()
+    const input = portfolioInput()
+    const lot = input.positions[0]!
+    const other = { ...lot, id: 'position:second', instrument: { ...lot.instrument, currency: 'USD' } }
+    await expect(finance.portfolio({ ...input, positions: [lot, other] }))
+      .rejects.toMatchObject({ code: 'CONFLICTING_INSTRUMENT' })
+    expect(await graph.currentRevision()).toBe(0)
+  })
+
   it.each([-0.1, 1.2, NaN, Infinity, '0.8', null])('prediction input rejects invalid probability %s before writing an embedded catalyst', async (probability) => {
     const { finance, graph, config } = await setup()
     await graph.createNode({ id: 'instrument:existing', kind: 'instrument', title: 'Existing instrument' })
